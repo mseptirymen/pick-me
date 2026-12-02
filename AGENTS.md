@@ -55,6 +55,17 @@ checksum. The release event is a push to `main` that touches
 `packaging/homebrew/pick-me.rb`: it checks the tag, the checksum and the tarball's `Cargo.toml`,
 then copies the formula into the tap. Do not move that trigger back onto tags.
 
+Linux binaries come from `.github/workflows/binaries.yml`, which runs on the tag itself and uploads
+tarballs, `SHA256SUMS` and `install.sh` to the release. It never touches the tap.
+
+## Desktop entry
+
+`pick-me --install-desktop-entry` writes `$XDG_DATA_HOME/applications/dev.mich.pick-me.desktop` and
+the icon, with `Exec` pointing at the binary that ran it; `--remove-desktop-entry` undoes it. The app
+owns this because a package manager cannot: on Linux the Homebrew prefix is not in `XDG_DATA_DIRS`, so
+a desktop file inside a keg is invisible to the launcher and the GlobalShortcuts portal. Never make a
+formula or an installer the only writer of that file.
+
 See `docs/superpowers/specs/2026-12-01-homebrew-packaging-design.md`.
 
 Every `uses:` in `.github/workflows` is pinned to a full commit SHA with the version in a trailing
