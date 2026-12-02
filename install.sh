@@ -65,11 +65,18 @@ tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
 [ -f "$tmp/$name/pick-me" ] || fail "the archive does not contain pick-me"
 
 mkdir -p "$bin_dir"
-cp "$tmp/$name/pick-me" "$bin_dir/pick-me"
-chmod 755 "$bin_dir/pick-me"
+# Replace by rename, not by copy: copying over a running binary fails with ETXTBSY, and a
+# rename leaves the running process on its old inode until it restarts.
+stage="$bin_dir/.pick-me.new.$$"
+cp "$tmp/$name/pick-me" "$stage"
+chmod 755 "$stage"
+mv -f "$stage" "$bin_dir/pick-me"
 printf 'Installed %s\n' "$bin_dir/pick-me"
 
 "$bin_dir/pick-me" --version
+if pgrep -x pick-me > /dev/null 2>&1; then
+  printf '\nRestart pick-me (Quit in the tray) to run the new version.\n'
+fi
 "$bin_dir/pick-me" --install-desktop-entry ||
   fail "installed the binary but could not write the desktop entry"
 

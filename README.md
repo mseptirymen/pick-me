@@ -34,3 +34,6 @@ brew install mseptirymen/tap/pick-me
 ```
 
 Open it with **Ctrl+Alt+C** (**⌃⌥C** — Control+Option+C — on macOS) or from the tray icon.
+
+To update, run the same command again — it fetches the latest release and replaces the binary in
+place. If it is already running, quit it from the tray and start it once more.

@@ -87,7 +87,8 @@ installer) or if anything about the app id, socket, or desktop entry moved.
 
 ## 7. Verify the installs
 
-Both channels, because they fail differently:
+Both channels, because they fail differently. Re-running the installer *is* the Linux update path,
+so this also proves upgrades work:
 
 ```sh
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/mseptirymen/pick-me/main/install.sh)"
