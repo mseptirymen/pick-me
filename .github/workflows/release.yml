@@ -1,0 +1,106 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - packaging/homebrew/pick-me.rb
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: check
+        run: |
+          set -euo pipefail
+          formula=packaging/homebrew/pick-me.rb
+          tag=$(grep -o 'refs/tags/v[0-9][0-9.]*[0-9]' "$formula" | head -1 | sed 's|refs/tags/||')
+          if [ -z "$tag" ]; then
+            echo "no vX.Y.Z tag in the formula url"
+            exit 1
+          fi
+          version=${tag#v}
+          want=$(grep -o 'sha256 "[0-9a-f]\{64\}"' "$formula" | head -1 | tr -d '"' | cut -d' ' -f2)
+          if [ -z "$want" ]; then
+            echo "the formula has no sha256"
+            exit 1
+          fi
+          if ! git ls-remote --exit-code --tags origin "refs/tags/${tag}" > /dev/null; then
+            echo "tag ${tag} is not pushed"
+            exit 1
+          fi
+          url="https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${tag}.tar.gz"
+          curl -fsSL "$url" -o /tmp/pick-me.tar.gz
+          got=$(sha256sum /tmp/pick-me.tar.gz | cut -d' ' -f1)
+          if [ "$got" != "$want" ]; then
+            echo "sha256 mismatch: formula $want, tarball $got"
+            exit 1
+          fi
+          cargo_version=$(tar -xOf /tmp/pick-me.tar.gz --wildcards '*/Cargo.toml' \
+            | sed -n 's/^version = "\(.*\)"$/\1/p' | head -1)
+          if [ "$cargo_version" != "$version" ]; then
+            echo "the tag is ${version} but the tarball's Cargo.toml is ${cargo_version}"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: System dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libwayland-dev libxkbcommon-dev libvulkan-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+
+  publish:
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy the formula into the tap
+        env:
+          TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAP_TOKEN:-}" ]; then
+            echo "the TAP_TOKEN secret is missing"
+            exit 1
+          fi
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/mseptirymen/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          cp packaging/homebrew/pick-me.rb tap/Formula/pick-me.rb
+          cd tap
+          git config user.name "pick-me release"
+          git config user.email "release@users.noreply.github.com"
+          git add Formula/pick-me.rb
+          if git diff --cached --quiet; then
+            echo "the tap already has this formula"
+            exit 0
+          fi
+          git commit -m "pick-me ${VERSION}"
+          if ! git push origin HEAD:main; then
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
