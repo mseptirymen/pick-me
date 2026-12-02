@@ -157,18 +157,28 @@ Platform-conditional, and the only place runtime surprises are explained:
 
 ## CI
 
-`.github/workflows/release.yml`, triggered by `v*` tags.
+`.github/workflows/release.yml`, triggered by a push to `main` that touches
+`packaging/homebrew/pick-me.rb`, and by `workflow_dispatch`.
+
+A tag cannot be the trigger. The formula carries the checksum of the tag tarball, and that
+tarball only exists once the tag is pushed, so a tag-triggered check would fail for every new
+version by construction. The formula commit is the release event instead.
 
 Jobs:
 
-1. `verify` — tag matches `version` in `Cargo.toml`; the formula `url` contains that tag;
-   the downloaded tag tarball's `sha256` equals the formula's. Any mismatch fails before the
-   tap is touched.
+1. `verify` — the tag named in the formula `url` exists on the remote; the downloaded
+   tarball's `sha256` equals the formula's; the tarball's `Cargo.toml` version equals that
+   tag. Any mismatch fails before the tap is touched.
 2. `build` — compile matrix, Ubuntu and macOS, `cargo build --release --locked`. Proves both
    platforms build and is the seam where bottle jobs attach later.
-3. `publish` — needs `verify`, copies `packaging/homebrew/pick-me.rb` to
+3. `publish` — needs both, copies `packaging/homebrew/pick-me.rb` to
    `mseptirymen/homebrew-tap` as `Formula/pick-me.rb`, commits `pick-me X.Y.Z`, pushes with
    the `TAP_TOKEN` secret.
+
+Release procedure: bump `Cargo.toml` and `Cargo.lock`, commit, push the `vX.Y.Z` tag, then
+record the tarball's `sha256` in the formula and commit that. The formula commit publishes.
+Bumping the version without updating the formula leaves the tap on the previous release,
+which is visible rather than silently broken.
 
 Failure behaviour: a missing `TAP_TOKEN` fails naming the secret. A tap push rejected because
 the remote moved does one `pull --rebase` then fails with the branch state.
@@ -221,5 +231,6 @@ Acceptance, in order:
    release workflow.
 3. Create `mseptirymen/homebrew-tap` (public) with its README, and add the `TAP_TOKEN`
    secret to this repository.
-4. Push `v0.1.0`; CI verifies and publishes the formula.
-5. Install from the tap on Linux, and on a Mac when one is available.
+4. Push `v0.1.0`.
+5. Record the tag tarball's `sha256` in the formula and commit; CI verifies and publishes.
+6. Install from the tap on Linux, and on a Mac when one is available.
