@@ -10,6 +10,10 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-01-homebrew-packaging-design.md`
 
+> **Status:** Tasks 1-6 are implemented on `dist/homebrew`. Task 7 is pending a merge to
+> `main` and the maintainer's go-ahead, because it creates the tap repository, tags the
+> release, and publishes outside this repository.
+
 ## Global Constraints
 
 - `src/main.rs` starts with `#![forbid(unsafe_code)]`. No test or helper may use `unsafe`, including `std::env::set_var`.
@@ -25,7 +29,7 @@
 These are the conditions most likely to bite a user, and where each is pinned:
 
 1. `pick-me --version` while an instance is already running must print and exit, never open the panel and never reach the socket. Pinned by the argument test and the ordering in Task 4.
-2. A stale `pick-me.sock` left by a crash must not stop `--toggle`: `try_send` returns false and a fresh instance starts. Pinned by the socket path test in Task 2 and the manual check in Task 7.
+2. A stale `pick-me.sock` left by a crash must not stop `--toggle`: `try_send` returns false and a fresh instance starts. Survived by `serve` unlinking the path before binding (`src/ipc.rs`) plus `try_send` returning false on a dead connect; the Task 2 test only pins the filename, the manual check in Task 7 covers the behaviour.
 3. An old `dev.mich.color-picker.desktop` left in `~/.local/share/applications` gives the portal a dead action. Handled in the release notes in Task 7.
 4. `brew upgrade` on macOS can re-prompt for Screen Recording, because TCC keys off the Cellar path. Handled by the formula caveat in Task 7.
 5. A version bump without a formula bump must fail CI instead of publishing the previous version. Handled by the `verify` job in Task 6.
@@ -756,7 +760,7 @@ class PickMe < Formula
   def install
     system "cargo", "build", "--release", "--locked"
     bin.install "target/release/pick-me"
-    share.install "packaging/dev.mich.pick-me.desktop" => "applications/dev.mich.pick-me.desktop"
+    (share/"applications").install "packaging/dev.mich.pick-me.desktop"
     (share/"icons/hicolor/scalable/apps").install "assets/pick-me.svg"
   end
 
@@ -768,6 +772,9 @@ class PickMe < Formula
 
       The tray needs a StatusNotifier host. If the app shows no icon, check that one is
       running.
+
+      The desktop entry is installed now. Log out and back in, or restart the portal,
+      so it is picked up and Ctrl+Alt+C is registered.
 
       Nothing starts at login. Start pick-me once, or bind it yourself, for example in
       Hyprland:

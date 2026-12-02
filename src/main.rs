@@ -38,8 +38,8 @@ fn error_scene(panel: &mut Panel) {
     panel.notice = Some("Screen capture unavailable — install grim, spectacle, or import.".into());
 }
 
-fn is_headless() -> bool {
-    std::env::args().any(|arg| {
+fn is_headless(args: &[String]) -> bool {
+    args.iter().any(|arg| {
         matches!(
             arg.as_str(),
             "--snap" | "--tree" | "--script" | "--list-scenes" | "--list-windows" | "--trace" | "--strip" | "--video" | "--html" | "--desktop"
@@ -50,6 +50,25 @@ fn is_headless() -> bool {
 fn open_shortcut(shell: &mut Shell, _tx: &mut Tx) {
     if let Some(panel) = &shell.panel {
         panel.update(|panel, tx| panel.toggle(tx));
+    }
+}
+
+/// What a launch does before any window, tray, or socket exists. The order of the checks is the
+/// contract: `--version` must never render a preview or open a panel.
+#[derive(Debug, PartialEq, Eq)]
+enum Startup {
+    Version,
+    Headless,
+    Interactive,
+}
+
+fn startup(args: &[String]) -> Startup {
+    if asks_for_version(args) {
+        Startup::Version
+    } else if is_headless(args) {
+        Startup::Headless
+    } else {
+        Startup::Interactive
     }
 }
 
@@ -67,13 +86,16 @@ fn asks_for_version(args: &[String]) -> bool {
 fn main() {
     rune::set_app_id("dev.mich.pick-me");
     let args: Vec<String> = std::env::args().collect();
-    if asks_for_version(&args) {
-        println!("{}", version_line());
-        return;
-    }
-    if is_headless() {
-        preview();
-        return;
+    match startup(&args) {
+        Startup::Version => {
+            println!("{}", version_line());
+            return;
+        }
+        Startup::Headless => {
+            preview();
+            return;
+        }
+        Startup::Interactive => {}
     }
     let command = ipc::command_from_args();
     if command.is_none() && ipc::try_send("ping") {
@@ -249,5 +271,20 @@ mod tests {
         assert!(!asks_for_version(&args(&["--toggle"])));
         // The version flag wins even when a command flag rides along.
         assert!(asks_for_version(&args(&["--version", "--toggle"])));
+    }
+
+    #[test]
+    fn the_version_flag_wins_over_every_other_startup_mode() {
+        let args = |rest: &[&str]| {
+            std::iter::once("pick-me".to_string())
+                .chain(rest.iter().map(|arg| arg.to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(startup(&args(&["--version"])), Startup::Version);
+        // A headless flag must not turn `--version` into a rendered preview.
+        assert_eq!(startup(&args(&["--version", "--snap"])), Startup::Version);
+        assert_eq!(startup(&args(&["--snap"])), Startup::Headless);
+        assert_eq!(startup(&args(&["--toggle"])), Startup::Interactive);
+        assert_eq!(startup(&args(&[])), Startup::Interactive);
     }
 }

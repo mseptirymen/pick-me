@@ -114,7 +114,7 @@ class PickMe < Formula
   def install
     system "cargo", "build", "--release", "--locked"
     bin.install "target/release/pick-me"
-    share.install "packaging/dev.mich.pick-me.desktop" => "applications/dev.mich.pick-me.desktop"
+    (share/"applications").install "packaging/dev.mich.pick-me.desktop"
     (share/"icons/hicolor/scalable/apps").install "assets/pick-me.svg"
   end
 
@@ -200,6 +200,11 @@ turns it into a red build.
 
 ## Risks
 
+- **Tag tarballs are not immutable in every case.** GitHub generates source archives on
+  demand and embeds the repository name in their top level, so renaming the repository
+  changes the bytes and every install fails on a checksum mismatch until the formula is
+  republished. That is why the repository is already named `pick-me`; rename it again and
+  the next release must be cut to repair the tap.
 - **RPATH on Linux.** A source-built binary linking Homebrew's `libxkbcommon` and `wayland`
   may lack an RPATH that finds them at runtime. If Homebrew's post-install `fix_elf` does not
   cover it, the formula needs an explicit `patchelf --set-rpath`. Verify before the first tag.
