@@ -71,7 +71,8 @@ shows the frozen frame.
 
 - Pointer moves drive a crosshair, a magnifier loupe (a cropped `pixels_wrap`) and a live hex chip.
 - A click samples the RGBA buffer, hides the overlay and restores the panel with the picked color.
-- Escape (while it has keys) or the Cancel button returns to the panel without changing the color.
+- The **Cancel** button returns to the panel without changing the color. The overlay never takes the
+  keyboard, so there is no Escape path there by design.
 - A failed capture reopens the panel with a short inline notice; the real error goes to stderr.
 
 ### Capture backends

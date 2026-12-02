@@ -53,7 +53,7 @@ the `--toggle` command still work.
 
 Press **Pick from screen**. The panel hides, the screen is captured, and a full-screen overlay
 appears with a crosshair, a magnifier, and the hex value under the pointer. Click to take the color,
-or press **Escape** / click **Cancel** to go back.
+or click **Cancel** to go back. The panel itself closes with **Escape** or a click outside.
 
 On macOS the first capture asks for Screen Recording permission. On Wayland the capture tool must
 support your compositor (`grim` on wlroots/Hyprland, `spectacle` on KDE). If nothing is available the
