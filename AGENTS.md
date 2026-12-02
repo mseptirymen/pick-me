@@ -45,3 +45,13 @@ hl.bind("CTRL + ALT + C", hl.dsp.exec_cmd("/path/to/color-picker --toggle"))
 
 The shortcut is `ctrl+alt+c` (Control+Option+C on macOS), a literal Control chord on both platforms
 rather than Cmd on macOS. Do not change it to a Cmd/`mod` chord without checking macOS menu conflicts.
+
+## Releases
+
+A tag alone publishes nothing. The formula carries the `sha256` of the tag tarball, and that
+tarball only exists once the tag is pushed, so a tag-triggered job could never verify its own
+checksum. The release event is a push to `main` that touches
+`packaging/homebrew/pick-me.rb`: it checks the tag, the checksum and the tarball's `Cargo.toml`,
+then copies the formula into the tap. Do not move that trigger back onto tags.
+
+See `docs/superpowers/specs/2026-12-01-homebrew-packaging-design.md`.
