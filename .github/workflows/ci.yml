@@ -49,9 +49,17 @@ jobs:
             exit 1
           fi
           formula_tag=$(grep -o 'refs/tags/v[0-9][0-9.]*[0-9]' "$formula" | head -1 | sed 's|refs/tags/||' || true)
-          if [ "${formula_tag}" != "${tag}" ]; then
-            echo "Cargo.toml is ${crate_version} and ${tag} is pushed, but the formula points at ${formula_tag:-nothing}"
-            echo "record the tarball checksum in ${formula} and commit it to publish"
+          if [ -z "$formula_tag" ]; then
+            echo "${tag} is pushed but the formula names no version"
             exit 1
           fi
-          echo "the formula publishes ${tag}"
+          formula_version=${formula_tag#v}
+          # A formula ahead of Cargo.toml is a release in flight; a formula behind it means the
+          # publish was forgotten. Only the second is a failure.
+          if printf '%s\n%s\n' "$crate_version" "$formula_version" | sort -V -C; then
+            echo "the formula publishes ${formula_tag}, Cargo.toml is ${crate_version}"
+            exit 0
+          fi
+          echo "the formula is behind: it publishes ${formula_tag}, Cargo.toml is ${crate_version}"
+          echo "record the tarball checksum in ${formula} and commit it to publish"
+          exit 1
