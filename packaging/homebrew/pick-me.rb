@@ -35,8 +35,10 @@ class PickMe < Formula
       spectacle (KDE) from your distribution, or ImageMagick's import on X11
       (brew install imagemagick).
 
-      The desktop entry is installed now. Log out and back in, or restart the portal,
-      so it is picked up and Ctrl+Alt+C is registered.
+      Run this once so the launcher and the GlobalShortcuts portal can see the app; a
+      Homebrew keg is outside XDG_DATA_DIRS, so nothing else will register it:
+
+        pick-me --install-desktop-entry
 
       Nothing starts at login. Start pick-me once, or bind it yourself, for example in
       Hyprland:
