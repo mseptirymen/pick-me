@@ -55,7 +55,7 @@ they are cheap to bind to a compositor shortcut. That is the reliable trigger on
 
 ```lua
 -- Hyprland 0.57+ (Lua). Use the absolute path to the binary you run.
-hl.bind("CTRL + ALT + C", hl.dsp.exec_cmd("/home/mich/projects/color-picker/target/debug/color-picker --toggle"))
+hl.bind("CTRL + ALT + C", hl.dsp.exec_cmd("/path/to/color-picker --toggle"))
 ```
 
 Hyprland's GlobalShortcuts portal registers the app's action but **ignores its preferred chord**, so
