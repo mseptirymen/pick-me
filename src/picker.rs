@@ -1,0 +1,562 @@
+//! The picker panel: state, view and interactions. It runs as a native Rune overlay so it can
+//! anchor under the menu bar and take keys without a window of its own.
+
+use std::time::{Duration, Instant};
+
+use rune::tok::{self, type_};
+use rune::{
+    Color, Cx, Drag, El, Icon, Key, KeyEvent, OverlayHandle, TextEdit, Tx, col, el, icon, row,
+    spacer, text, text_input,
+};
+
+use crate::capture;
+use crate::color::{Hsv, Rgb};
+use crate::eyedropper::Eyedropper;
+
+pub const PANEL_SIZE: (f32, f32) = (320.0, 448.0);
+const INNER_WIDTH: f32 = PANEL_SIZE.0 - 28.0;
+const SV_HEIGHT: f32 = 150.0;
+const SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌘⌥C" } else { "Ctrl+Alt+C" };
+
+fn default_color() -> Rgb {
+    Rgb::new(79, 141, 247)
+}
+
+static EYEDROPPER_ICON: Icon = Icon {
+    name: "eyedropper",
+    view: 24.0,
+    body: r#"<path d="M19.4 3.6a2.1 2.1 0 0 0-3 0l-2.1 2.1-1.5-1.5-1.5 1.5 1.5 1.5-7.6 7.6L4 19l1.1 1 4.2-1.2 7.6-7.6 1.5 1.5 1.5-1.5-1.5-1.5 2.1-2.1a2.1 2.1 0 0 0 0-3Z" fill="currentColor"/>"#,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyKind {
+    Hex,
+    Rgb,
+    Hsl,
+}
+
+impl CopyKind {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Hex => "hex",
+            Self::Rgb => "rgb",
+            Self::Hsl => "hsl",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Hex => "HEX",
+            Self::Rgb => "RGB",
+            Self::Hsl => "HSL",
+        }
+    }
+
+    fn value(self, rgb: Rgb) -> String {
+        match self {
+            Self::Hex => rgb.hex(),
+            Self::Rgb => rgb.rgb_text(),
+            Self::Hsl => rgb.hsl_text(),
+        }
+    }
+}
+
+pub struct Panel {
+    pub hsv: Hsv,
+    pub hex: TextEdit,
+    pub hex_invalid: bool,
+    pub copied: Option<CopyKind>,
+    copied_at: Option<Instant>,
+    pub notice: Option<String>,
+    pub picking: bool,
+    visible: bool,
+    shown_at: Option<Instant>,
+    reassert_keys: bool,
+    handle: Option<OverlayHandle<Panel>>,
+    eyedropper: Option<OverlayHandle<Eyedropper>>,
+}
+
+impl Default for Panel {
+    fn default() -> Self {
+        let default = default_color();
+        Self {
+            hsv: default.hsv(),
+            hex: TextEdit::new(default.hex()),
+            hex_invalid: false,
+            copied: None,
+            copied_at: None,
+            notice: None,
+            picking: false,
+            visible: false,
+            shown_at: None,
+            reassert_keys: false,
+            handle: None,
+            eyedropper: None,
+        }
+    }
+}
+
+impl Panel {
+    pub fn rgb(&self) -> Rgb {
+        self.hsv.to_rgb()
+    }
+
+    pub fn set_color(&mut self, rgb: Rgb) {
+        self.hsv = rgb.hsv();
+        self.hex.text = rgb.hex();
+        self.hex_invalid = false;
+    }
+
+    pub fn set_handle(&mut self, handle: OverlayHandle<Panel>) {
+        self.handle = Some(handle);
+    }
+
+    pub fn attach_eyedropper(&mut self, overlay: OverlayHandle<Eyedropper>) {
+        self.eyedropper = Some(overlay);
+    }
+
+    pub fn show(&mut self, tx: &mut Tx) {
+        if self.picking {
+            if let Some(overlay) = &self.eyedropper {
+                overlay.hide();
+            }
+            self.picking = false;
+        }
+        if let Some(handle) = &self.handle {
+            handle.show();
+            handle.request_keys();
+        }
+        self.visible = true;
+        self.shown_at = Some(Instant::now());
+        self.reassert_keys = true;
+        self.notice = None;
+        let end = self.hex.text.len();
+        self.hex.set_selection(0, end);
+        tx.focus_when_shown("hex", false);
+        // A freshly mapped layer surface can commit its initial key policy before the explicit
+        // request is applied; ask again once it is live.
+        tx.wake_after(Duration::from_millis(150));
+    }
+
+    pub fn hide(&mut self) {
+        if let Some(handle) = &self.handle {
+            handle.release_keys();
+            handle.hide();
+        }
+        self.visible = false;
+    }
+
+    pub fn toggle(&mut self, tx: &mut Tx) {
+        if self.visible {
+            self.hide();
+        } else {
+            self.show(tx);
+        }
+    }
+
+    /// Return from the eyedropper with its result (or `None` on cancel).
+    pub fn restore_pick(&mut self, color: Option<Rgb>, tx: &mut Tx) {
+        self.picking = false;
+        if let Some(color) = color {
+            self.set_color(color);
+        }
+        self.show(tx);
+    }
+
+    /// Capture the primary display on a worker thread, then show the picking overlay.
+    pub fn start_eyedropper(&mut self) {
+        if self.picking {
+            return;
+        }
+        let Some(handle) = self.handle.clone() else { return };
+        let Some(overlay) = self.eyedropper.clone() else {
+            self.notice = Some("Screen picking is unavailable.".into());
+            return;
+        };
+        let Some(target) = capture::Target::primary() else {
+            self.notice = Some(capture::CaptureError::NoDisplay.message());
+            return;
+        };
+        self.picking = true;
+        self.notice = None;
+        self.hide();
+        std::thread::spawn(move || {
+            // Let the compositor take the panel off the screen before freezing it.
+            std::thread::sleep(Duration::from_millis(240));
+            match capture::capture(&target) {
+                Ok(capture) => overlay.update(move |eyedropper, tx| eyedropper.begin(capture, tx)),
+                Err(err) => {
+                    eprintln!("color-picker: {err}");
+                    let message = err.message();
+                    handle.update(move |panel, tx| {
+                        panel.picking = false;
+                        panel.notice = Some(message);
+                        panel.show(tx);
+                    });
+                }
+            }
+        });
+    }
+
+    pub fn cancel_pick(&mut self) {
+        if let Some(overlay) = &self.eyedropper {
+            overlay.hide();
+        }
+        self.picking = false;
+    }
+
+    fn set_sv(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        self.hsv.s = (x / width).clamp(0.0, 1.0);
+        self.hsv.v = 1.0 - (y / height).clamp(0.0, 1.0);
+        self.hex.text = self.rgb().hex();
+        self.hex_invalid = false;
+    }
+
+    fn set_hue(&mut self, x: f32, width: f32) {
+        self.hsv.h = (x / width).clamp(0.0, 1.0) * 360.0;
+        self.hex.text = self.rgb().hex();
+        self.hex_invalid = false;
+    }
+
+    fn on_hex_typed(&mut self) {
+        self.hex_invalid = false;
+        if let Some(rgb) = Rgb::parse(&self.hex.text) {
+            self.hsv = rgb.hsv();
+        }
+    }
+
+    fn on_hex_submit(&mut self) {
+        match Rgb::parse(&self.hex.text) {
+            Some(rgb) => self.set_color(rgb),
+            None => self.hex_invalid = true,
+        }
+    }
+
+    pub fn copy(&mut self, kind: CopyKind, tx: &mut Tx) {
+        tx.copy(kind.value(self.rgb()));
+        self.copied = Some(kind);
+        self.copied_at = Some(Instant::now());
+        tx.wake_after(Duration::from_millis(1200));
+    }
+}
+
+pub fn poll(panel: &mut Panel, _time: f64, _tx: &mut Tx) -> bool {
+    if panel.reassert_keys {
+        panel.reassert_keys = false;
+        if let Some(handle) = &panel.handle {
+            handle.request_keys();
+        }
+    }
+    if let Some(at) = panel.copied_at
+        && at.elapsed() >= Duration::from_millis(1200)
+    {
+        panel.copied = None;
+        panel.copied_at = None;
+        return true;
+    }
+    false
+}
+
+/// An overlay takes focus when it shows and reports a blur when another surface takes it. Ignore
+/// the first moments of a blur so a compositor that reports a transient change can't close the
+/// panel before it settles.
+pub fn on_focus(panel: &mut Panel, focused: bool, _tx: &mut Tx) {
+    if focused {
+        panel.visible = true;
+        panel.shown_at = Some(Instant::now());
+    } else if panel.visible
+        && panel.shown_at.is_none_or(|at| at.elapsed() > Duration::from_millis(160))
+    {
+        panel.hide();
+    }
+}
+
+pub fn on_key(panel: &mut Panel, event: &KeyEvent, tx: &mut Tx) -> bool {
+    match event.key {
+        Key::Escape => {
+            if panel.picking {
+                panel.cancel_pick();
+            } else {
+                panel.hide();
+            }
+            true
+        }
+        Key::Command('c') if !tx.text_focused() => {
+            panel.copy(CopyKind::Hex, tx);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn danger() -> Color {
+    rune::oklch(0.68, 0.2, 25.0)
+}
+
+fn copy_chip(panel: &Panel, kind: CopyKind, theme: tok::Theme) -> El {
+    let copied = panel.copied == Some(kind);
+    let (fill, ink, border) = if copied {
+        (tok::accent(0, true), Color::WHITE, Color::TRANSPARENT)
+    } else {
+        (Color::TRANSPARENT, theme.text_secondary, theme.card_border)
+    };
+    row()
+        .key(format!("copy-{}", kind.key()))
+        .role("button")
+        .label(format!("Copy {}", kind.label()))
+        .focusable(true)
+        .h(22.0)
+        .px(7.0)
+        .radius(5.0)
+        .center_y()
+        .fill(fill)
+        .border(1.0, border)
+        .hover(theme.hover)
+        .on_press_tx(move |panel: &mut Panel, tx| panel.copy(kind, tx))
+        .child(text(if copied { "Copied" } else { "Copy" }).font(type_::LABEL).color(ink))
+}
+
+fn value_row(panel: &Panel, kind: CopyKind, value: String, theme: tok::Theme) -> El {
+    row()
+        .key(format!("row-{}", kind.key()))
+        .h(30.0)
+        .px(10.0)
+        .gap(8.0)
+        .radius(8.0)
+        .center_y()
+        .fill(theme.bg)
+        .child(text(kind.label()).w(28.0).font(type_::LABEL).color(theme.text_secondary))
+        .child(text(value).grow(1.0).font(type_::MONO_CAPTION).color(theme.text).truncate())
+        .child(copy_chip(panel, kind, theme))
+}
+
+pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
+    let dark = cx.system_dark();
+    let theme = tok::theme(dark);
+    let rgb = panel.rgb();
+
+    let header = row()
+        .h(26.0)
+        .gap(9.0)
+        .center_y()
+        .child(
+            el()
+                .key("swatch")
+                .size(26.0, 26.0)
+                .radius(7.0)
+                .fill(rgb.to_rune())
+                .border(1.0, Color::WHITE.alpha(0.25)),
+        )
+        .child(text(rgb.hex()).key("hex-label").font(type_::MONO_CAPTION).color(theme.text))
+        .child(spacer())
+        .child(text("COLOR").font(type_::LABEL).color(theme.text_secondary));
+
+    let sv_cursor = el()
+        .absolute(panel.hsv.s * INNER_WIDTH - 7.0, (1.0 - panel.hsv.v) * SV_HEIGHT - 7.0)
+        .size(14.0, 14.0)
+        .radius(7.0)
+        .border(2.0, Color::WHITE)
+        .shadow(0.0, 6.0, Color::BLACK.alpha(0.45));
+    let sv = el()
+        .key("sv")
+        .w(INNER_WIDTH)
+        .h(SV_HEIGHT)
+        .radius(10.0)
+        .clip_rounded(10.0)
+        .fill(Hsv::pure(panel.hsv.h).to_rgb().to_rune())
+        .linear_gradient(
+            std::f32::consts::FRAC_PI_2,
+            [(0.0, Color::WHITE), (1.0, Color::WHITE.alpha(0.0))],
+        )
+        .child(
+            el()
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .linear_gradient(
+                    std::f32::consts::PI,
+                    [(0.0, Color::BLACK.alpha(0.0)), (1.0, Color::BLACK)],
+                ),
+        )
+        .child(sv_cursor)
+        .role("slider")
+        .label("Saturation and brightness")
+        .on_press_tx(|panel: &mut Panel, tx| {
+            if let Some(point) = tx.press_point() {
+                panel.set_sv(point.x, point.y, INNER_WIDTH, SV_HEIGHT);
+            }
+        })
+        .on_drag(|panel: &mut Panel, drag: &mut Drag, _| {
+            panel.set_sv(drag.x, drag.y, drag.w.max(1.0), drag.h.max(1.0));
+        });
+
+    let hue_stops: Vec<(f32, Color)> =
+        (0..=6).map(|i| (i as f32 / 6.0, Hsv::pure(i as f32 * 60.0).to_rgb().to_rune())).collect();
+    let hue = el()
+        .key("hue")
+        .w(INNER_WIDTH)
+        .h(12.0)
+        .radius(6.0)
+        .linear_gradient(std::f32::consts::FRAC_PI_2, &hue_stops)
+        .child(
+            el()
+                .absolute(panel.hsv.h / 360.0 * INNER_WIDTH - 9.0, -3.0)
+                .size(18.0, 18.0)
+                .radius(9.0)
+                .border(2.0, Color::WHITE)
+                .fill(rgb.to_rune())
+                .shadow(0.0, 4.0, Color::BLACK.alpha(0.5)),
+        )
+        .role("slider")
+        .label("Hue")
+        .on_press_tx(|panel: &mut Panel, tx| {
+            if let Some(point) = tx.press_point() {
+                panel.set_hue(point.x, INNER_WIDTH);
+            }
+        })
+        .on_drag(|panel: &mut Panel, drag: &mut Drag, _| panel.set_hue(drag.x, drag.w.max(1.0)));
+
+    let hex_field = text_input(&panel.hex, type_::MONO_CAPTION)
+        .key("hex")
+        .label("Hex color")
+        .single_line()
+        .grow(1.0)
+        .color(theme.text)
+        .placeholder("#4F8DF7", theme.text_secondary)
+        .on_edit(|panel: &mut Panel| &mut panel.hex)
+        .on_input_change(|panel: &mut Panel, _| panel.on_hex_typed())
+        .on_input_key(|panel: &mut Panel, event: &KeyEvent, _| match event.key {
+            Key::Escape => {
+                panel.hide();
+                true
+            }
+            _ => false,
+        })
+        .on_submit(|panel: &mut Panel, _| panel.on_hex_submit());
+    let hex_row = row()
+        .h(34.0)
+        .w_full()
+        .px(10.0)
+        .gap(8.0)
+        .radius(8.0)
+        .center_y()
+        .fill(theme.bg)
+        .border(1.0, if panel.hex_invalid { danger() } else { theme.card_border })
+        .child(text("HEX").w(28.0).font(type_::LABEL).color(theme.text_secondary))
+        .child(hex_field)
+        .child(copy_chip(panel, CopyKind::Hex, theme));
+
+    let rgb_row = value_row(panel, CopyKind::Rgb, rgb.rgb_text(), theme);
+    let hsl_row = value_row(panel, CopyKind::Hsl, rgb.hsl_text(), theme);
+
+    let pick = row()
+        .key("pick-screen")
+        .role("button")
+        .label("Pick a color from the screen")
+        .h(36.0)
+        .w_full()
+        .center()
+        .gap(8.0)
+        .radius(9.0)
+        .border(1.0, theme.card_border)
+        .fill(theme.bg)
+        .hover(theme.hover)
+        .on_press_tx(|panel: &mut Panel, _| panel.start_eyedropper())
+        .child(icon(&EYEDROPPER_ICON, 15.0).color(theme.text))
+        .child(text("Pick from screen").font(type_::BODY).color(theme.text));
+
+    let hint = match &panel.notice {
+        Some(notice) => text(notice.clone()).font(type_::LABEL).color(danger()).truncate(),
+        None => text(format!("{SHORTCUT_LABEL} opens · Esc closes"))
+            .font(type_::LABEL)
+            .color(theme.text_secondary.alpha(0.8)),
+    };
+
+    let card = col()
+        .key("panel")
+        .w(PANEL_SIZE.0)
+        .h(PANEL_SIZE.1)
+        .padding(14.0)
+        .gap(12.0)
+        .fill(theme.card)
+        .border(1.0, if dark { Color::WHITE.alpha(0.08) } else { Color::BLACK.alpha(0.06) })
+        .radius(14.0)
+        .clip_rounded(14.0)
+        .shadow(10.0, 36.0, Color::BLACK.alpha(0.45))
+        .child(header)
+        .child(sv)
+        .child(hue)
+        .child(hex_row)
+        .child(rgb_row)
+        .child(hsl_row)
+        .child(pick)
+        .child(hint)
+        .on_background_press_tx(|_: &mut Panel, _| {});
+
+    // The overlay is display-sized: the card floats at the top centre and the transparent rest
+    // is a scrim, so a click outside dismisses the picker. The headless preview window is exactly
+    // the card's size, so it sits at the origin there.
+    let (window_width, window_height) = cx.window_size();
+    let floating = window_width > PANEL_SIZE.0 + 1.0;
+    let x = if floating { (window_width - PANEL_SIZE.0) * 0.5 } else { 0.0 };
+    let y = if floating { 64.0f32.min((window_height - PANEL_SIZE.1).max(0.0)) } else { 0.0 };
+    el()
+        .key("scrim")
+        .w_full()
+        .h_full()
+        .on_background_press_tx(|panel: &mut Panel, _| panel.hide())
+        .child(card.absolute(x, y))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    fn state() -> Panel {
+        Panel::default()
+    }
+
+    fn rect(runtime: &Runtime<Panel>, key: &str) -> [f32; 4] {
+        runtime.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).0
+    }
+
+    #[test]
+    fn clicking_the_hue_bar_moves_the_hue() {
+        let mut runtime = Runtime::new(state(), view, PANEL_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        let [x, y, w, h] = rect(&runtime, "hue");
+        runtime.pointer_down(x + w * 0.75, y + h * 0.5);
+        runtime.pointer_up(x + w * 0.75, y + h * 0.5);
+        runtime.frame(0.0);
+        assert!((runtime.state.hsv.h - 270.0).abs() < 1.0, "hue = {}", runtime.state.hsv.h);
+        assert_eq!(runtime.state.hex.text, runtime.state.rgb().hex());
+    }
+
+    #[test]
+    fn clicking_the_square_sets_saturation_and_value() {
+        let mut runtime = Runtime::new(state(), view, PANEL_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        let [x, y, w, h] = rect(&runtime, "sv");
+        runtime.pointer_down(x + w * 0.25, y + h * 0.25);
+        runtime.pointer_up(x + w * 0.25, y + h * 0.25);
+        runtime.frame(0.0);
+        assert!((runtime.state.hsv.s - 0.25).abs() < 0.02, "s = {}", runtime.state.hsv.s);
+        assert!((runtime.state.hsv.v - 0.75).abs() < 0.02, "v = {}", runtime.state.hsv.v);
+    }
+
+    #[test]
+    fn setting_a_colour_updates_the_hex_field() {
+        let mut panel = state();
+        panel.set_color(Rgb::new(255, 0, 0));
+        assert_eq!((panel.hsv.h, panel.hsv.s, panel.hsv.v), (0.0, 1.0, 1.0));
+        assert_eq!(panel.hex.text, "#FF0000");
+    }
+
+    #[test]
+    fn a_bad_hex_is_marked_on_submit() {
+        let mut panel = state();
+        panel.hex.text = "nope".into();
+        panel.on_hex_submit();
+        assert!(panel.hex_invalid);
+        assert_eq!(panel.rgb(), default_color());
+    }
+}

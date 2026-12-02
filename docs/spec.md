@@ -6,67 +6,112 @@ A menubar-resident color picker built with [Rune](https://github.com/anomalyco/r
 
 Pick a color, copy it in whatever format the moment needs, and sample colors straight off the
 screen — without a browser tab or a document window. The app lives in the tray/menu bar, opens from
-a global shortcut, and closes the moment it loses focus.
+a global shortcut or a compositor key binding, and dismisses when the panel loses focus, Escape is
+pressed, or the scrim is clicked.
 
-## Decisions
+## Shell
 
-- **Shell:** one Rust binary. A windowless Rune app owns a tray item, a global shortcut, a hidden
-  borderless panel window, and one full-screen native overlay for screen picking.
-- **Trigger:** `mod+alt+c` (⌘⌥C on macOS, Ctrl+Alt+C elsewhere) and the tray item. The panel is a
-  menubar-style drop-down: top edge of the display under the pointer, centred, 56 pt down.
-- **Picker:** HSV is the model. A saturation/value square, a hue bar, and an editable hex field.
-  Copy buttons for HEX, RGB and HSL. The panel follows the system light/dark theme.
-- **Screen picking:** press *Pick from screen*, the panel hides, the primary display is captured to
-  a PNG after a short settle delay, and a full-screen overlay shows the frozen screenshot. Pointer
-  moves drive a crosshair, a magnifier loupe and a live hex chip; a click commits the pixel, Escape
-  cancels. No global mouse hooks and no per-OS sampling API.
-- **Capture backends** (shell out to the platform tool, decode with `image`):
-  - Linux/Wayland: `grim` (per-output when the output name is known, else the full desktop cropped
-    to the display). KDE: `spectacle`. X11: ImageMagick `import -window root`.
-  - macOS: `screencapture -x -t png -R x,y,w,h`.
-  - Windows: PowerShell `System.Drawing` `CopyFromScreen`.
-- **Clipboard:** Rune's `Tx::copy`, so it goes through the OS clipboard on every platform.
-- **No persistence** in v1: the panel remembers the current color while it runs; no saved palettes.
+- One windowless Rune app owns the tray item, the global shortcut, and two native overlays.
+- The **panel** is a full-screen transparent layer-shell overlay. A 320×448 card floats at the top
+  centre with a shadow; the transparent rest is a scrim. Clicking the scrim dismisses the panel.
+  A full-screen overlay gives the card proper placement on Wayland and lets clicks and keys work
+  without owning a toplevel window.
+- The **eyedropper** is a second full-screen layer-shell overlay that shows a frozen screenshot.
+- On macOS the app is an accessory app (no Dock icon) with a coloured status item.
+
+## Keyboard safety
+
+This is a hard rule. Neither overlay uses `KeyPolicy::Exclusive`; it can hold Enter/Escape
+system-wide and leave other apps unable to type.
+
+- Panel: `KeyPolicy::OnDemand`. It requests keys when shown and releases them when hidden; the
+  compositor can take them back when another surface is focused.
+- Eyedropper: `KeyPolicy::None`. It never takes keys; the visible **Cancel** button is the way out
+  besides picking a pixel.
+
+While the panel has focus, typing a hex replaces the selected value. Escape closes it, and a click
+outside the card dismisses it. The panel requests keys again once it is live, because a freshly
+mapped layer surface can commit its first key policy before an explicit request lands.
+
+## Single instance and triggers
+
+The first launch starts the menubar app. Later launches talk to it over
+`$XDG_RUNTIME_DIR/color-picker.sock` (mode 0600):
+
+```sh
+color-picker --toggle   # show or hide the panel
+color-picker --open     # show the panel
+color-picker --pick     # start the screen eyedropper
+```
+
+This makes a compositor binding reliable even when the desktop's GlobalShortcuts portal declines the
+app's shortcut:
+
+```ini
+# Hyprland
+bind = SUPER ALT, C, exec, color-picker --toggle
+```
+
+The built-in global shortcut is `mod+alt+c` (⌘⌥C on macOS, Ctrl+Alt+C elsewhere). On Wayland the
+GlobalShortcuts portal may ask for permission once; if it is declined, the tray and the IPC commands
+still work.
+
+## Picker
+
+HSV is the model. A saturation/value square, a hue bar, and an editable hex field. Copy buttons for
+HEX, RGB and HSL. The panel follows the system light/dark theme. Copy feedback lasts 1.2 s, driven by
+`AppSpec::poll` and `Tx::wake_after`. There is no persistence in v1: the current color lives while
+the app runs.
+
+## Screen picking
+
+Press **Pick from screen** (or run `color-picker --pick`). The panel hides, a worker waits 240 ms for
+the compositor, captures the primary display, and decodes it to RGBA. The eyedropper overlay then
+shows the frozen frame.
+
+- Pointer moves drive a crosshair, a magnifier loupe (a cropped `pixels_wrap`) and a live hex chip.
+- A click samples the RGBA buffer, hides the overlay and restores the panel with the picked color.
+- Escape (while it has keys) or the Cancel button returns to the panel without changing the color.
+- A failed capture reopens the panel with a short inline notice; the real error goes to stderr.
+
+### Capture backends
+
+Each platform shells out to the tool that already exists there; the PNG is decoded in-process with
+the `image` crate.
+
+| Platform | Tool |
+| --- | --- |
+| Linux/Wayland | `grim` (per-output when the name is known, else the desktop cropped to the display); KDE falls back to `spectacle` |
+| Linux/X11 | ImageMagick `import -window root` |
+| macOS | `screencapture -x -t png -R x,y,w,h` |
+| Windows | PowerShell `System.Drawing` `CopyFromScreen` |
+
+Screen picking targets the primary display in v1. The frozen-frame design needs no global mouse
+hooks and no per-OS sampling API.
 
 ## Modules
 
 | File | Responsibility |
 | --- | --- |
-| `src/color.rs` | `Rgb`/`Hsv`, hex parsing, HEX/RGB/HSL formatting, HSV↔RGB. Pure and unit-tested. |
-| `src/capture.rs` | Primary-display target, per-OS PNG capture, crop/decode to RGBA, friendly errors. |
-| `src/picker.rs` | Panel state, view, drag/hex/copy interactions, window options, poll/on_key. |
-| `src/eyedropper.rs` | Full-screen overlay state/view, crosshair, loupe, pixel sampling, commit/cancel. |
-| `src/main.rs` | Wiring: app lifecycle, tray, global shortcut, overlay creation, tray icon. |
-
-## Flow
-
-**Open.** Shortcut or tray → place the window on the display under the pointer → `open()` → focus the
-hex field. Losing focus or Escape closes the window; the app keeps running.
-
-**Adjust.** Dragging the SV square sets `s`/`v`; dragging the hue bar sets `h`; both rewrite the hex
-field. Typing a valid hex updates the model live; submitting an invalid one marks the field. Copy
-buttons write to the clipboard and flash "Copied" for 1.2 s (driven by `AppSpec::poll` +
-`Tx::wake_after`).
-
-**Pick from screen.** Hide panel → worker sleeps 240 ms → capture + decode → queue the capture onto
-the overlay, which shows full-screen and requests keys. `on_pointer_move_local` updates the cursor;
-the loupe crops the screenshot through `pixels_wrap`. Click samples the RGBA buffer, hides the
-overlay, restores the panel with the new color. Failure keeps the panel open with an inline notice.
-
-## Platform notes
-
-- macOS: `accessory()` (no Dock icon), `WindowOptions::launcher_panel()` for a non-activating panel,
-  coloured (non-template) status item.
-- Linux/Wayland: window placement is compositor-controlled, so the panel may open compositor-placed
-  rather than at the top edge; layer-shell overlays keep the eyedropper full-screen. Global shortcuts
-  go through the GlobalShortcuts portal and may ask for consent once.
-- Windows: borderless, transparent, always-on-top panel; capture uses the primary display bounds.
-- Headless: `--snap`/`--tree` render the panel view. Screen capture is not exercised headlessly
-  (there is no real desktop to capture), but the sampling maths is unit-tested.
+| `src/color.rs` | `Rgb`/`Hsv`, hex parsing, HEX/RGB/HSL formatting, HSV↔RGB. |
+| `src/capture.rs` | Display target, per-OS capture, crop/decode to RGBA, friendly errors. |
+| `src/picker.rs` | Panel state/view, drag/hex/copy interactions, key/focus policy. |
+| `src/eyedropper.rs` | Picking overlay state/view, crosshair, loupe, sampling, commit/cancel. |
+| `src/ipc.rs` | Single-instance Unix socket and command dispatch. |
+| `src/main.rs` | App/tray/shortcut wiring, overlay creation, tray icon, headless preview. |
 
 ## Testing
 
 - Unit: hex parsing/formatting, HSV round-trips, HSL text, pixel sampling, crop maths.
-- Runtime: panel drag interactions and copy state through `rune::Runtime`.
-- Headless: `cargo run -- --snap target/panel.png --scene default` for visual checks.
-- Manual: tray click, global shortcut, and a real screen pick.
+- Runtime: panel drag interactions, hex submit, copy state through `rune::Runtime`.
+- Headless: `cargo run -- --snap target/panel.png --scene default` (the preview window renders the
+  panel view; native overlays are not created).
+- Manual: tray/toggle, typing a hex, Escape, click-outside, and a real screen pick.
+
+## Known limits
+
+- Wayland window placement is compositor-controlled; the overlay path is what makes the card anchor
+  at the top. The GlobalShortcuts portal may decline the built-in shortcut on some desktops.
+- Capture tool availability varies: `grim` on wlroots/Hyprland, `spectacle` on KDE, ImageMagick on
+  X11. macOS needs Screen Recording permission.
+- One display (the primary) is captured.
