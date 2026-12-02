@@ -53,8 +53,24 @@ fn open_shortcut(shell: &mut Shell, _tx: &mut Tx) {
     }
 }
 
+/// The line `--version` prints. `brew test` matches the version inside it.
+fn version_line() -> String {
+    format!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
+}
+
+/// `--version` wins over every other flag, so asking for the version can never open a panel
+/// or talk to a running instance.
+fn asks_for_version(args: &[String]) -> bool {
+    args.iter().any(|arg| arg == "--version" || arg == "-V")
+}
+
 fn main() {
     rune::set_app_id("dev.mich.pick-me");
+    let args: Vec<String> = std::env::args().collect();
+    if asks_for_version(&args) {
+        println!("{}", version_line());
+        return;
+    }
     if is_headless() {
         preview();
         return;
@@ -209,4 +225,29 @@ fn tray_icon() -> TrayIcon {
         }
     }
     TrayIcon::rgba(SIZE, SIZE, pixels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_version_line_names_the_app_and_its_version() {
+        assert_eq!(version_line(), format!("pick-me {}", env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn only_the_version_flags_ask_for_a_version() {
+        let args = |rest: &[&str]| {
+            std::iter::once("pick-me".to_string())
+                .chain(rest.iter().map(|arg| arg.to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert!(asks_for_version(&args(&["--version"])));
+        assert!(asks_for_version(&args(&["-V"])));
+        assert!(!asks_for_version(&args(&[])));
+        assert!(!asks_for_version(&args(&["--toggle"])));
+        // The version flag wins even when a command flag rides along.
+        assert!(asks_for_version(&args(&["--version", "--toggle"])));
+    }
 }
