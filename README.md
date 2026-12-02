@@ -12,7 +12,21 @@ anywhere on screen.
 
 ## Install
 
-Homebrew 7 and later require trusting a third-party tap before its formulae will load:
+Linux, one line:
+
+```sh
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/mseptirymen/pick-me/main/install.sh)"
+```
+
+Or fetch the script and read it first — it is about forty lines, and it verifies the download
+against the release's `SHA256SUMS` before installing anything:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/mseptirymen/pick-me/main/install.sh
+sh install.sh
+```
+
+macOS needs a build, so it goes through Homebrew:
 
 ```sh
 brew trust mseptirymen/tap
