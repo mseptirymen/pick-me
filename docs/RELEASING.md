@@ -127,6 +127,10 @@ pick-me --install-desktop-entry   # brew only; the installer does this for you
 
 ## Things that are easy to forget
 
+- **Queued for the next release:** drop the per-asset `.sha256` files. `SHA256SUMS` is the only
+  checksum anyone consumes, so the `sums` job should download both tarballs and compute the
+  checksums itself instead of merging the two intermediate files. That takes the release from six
+  assets to four. A note is left at the step in `.github/workflows/binaries.yml`.
 - The tap's `Formula/pick-me.rb` is generated. Change it here, never there.
 - Actions are pinned to commit SHAs. Bump one deliberately and update the trailing comment.
 - The app owns its desktop entry. Nothing else should write `dev.mich.pick-me.desktop`; a keg is

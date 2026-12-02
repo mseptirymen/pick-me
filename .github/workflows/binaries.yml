@@ -41,6 +41,9 @@ jobs:
           cp LICENSE "dist/$name/"
           tar -czf "dist/$name.tar.gz" -C dist "$name"
           cd dist
+          # The per-asset .sha256 files are intermediate: the `sums` job merges them and only
+          # SHA256SUMS is consumed by install.sh. Next release, have `sums` download the tarballs
+          # and compute the checksums itself so these two assets disappear from the release page.
           sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
       - name: Upload to the release
         env:
