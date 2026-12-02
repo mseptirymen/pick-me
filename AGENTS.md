@@ -25,20 +25,21 @@ overlays are not created headlessly.
 A live run creates layer-shell overlays. Keep test runs short and kill the process afterwards:
 
 ```sh
-timeout 10 ./target/debug/color-picker --open
+timeout 10 ./target/debug/pick-me --open
 ```
 
-The app also has a single-instance socket: `color-picker --toggle`, `--open`, `--pick` drive the
+The app also has a single-instance socket: `pick-me --toggle`, `--open`, `--pick` drive the
 running instance instead of starting another copy.
 
 On Wayland the global shortcut needs the desktop entry in `packaging/` installed under
-`~/.local/share/applications` (see the README); without it the portal declines the shortcut.
+`~/.local/share/applications`; without it the portal declines the shortcut. The Homebrew formula
+installs it, a source build needs it copied by hand.
 
 On Hyprland 0.57+ the portal registers the action but ignores the preferred chord. Bind it in the
 Lua config, or bind `--toggle`:
 
 ```lua
-hl.bind("CTRL + ALT + C", hl.dsp.exec_cmd("/path/to/color-picker --toggle"))
+hl.bind("CTRL + ALT + C", hl.dsp.exec_cmd("/path/to/pick-me --toggle"))
 ```
 
 ## Shortcut safety
