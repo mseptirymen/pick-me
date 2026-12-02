@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod capture;
+mod desktop;
 mod color;
 mod eyedropper;
 mod ipc;
@@ -58,6 +59,8 @@ fn open_shortcut(shell: &mut Shell, _tx: &mut Tx) {
 #[derive(Debug, PartialEq, Eq)]
 enum Startup {
     Version,
+    InstallDesktopEntry,
+    RemoveDesktopEntry,
     Headless,
     Interactive,
 }
@@ -65,6 +68,10 @@ enum Startup {
 fn startup(args: &[String]) -> Startup {
     if asks_for_version(args) {
         Startup::Version
+    } else if args.iter().any(|arg| arg == "--install-desktop-entry") {
+        Startup::InstallDesktopEntry
+    } else if args.iter().any(|arg| arg == "--remove-desktop-entry") {
+        Startup::RemoveDesktopEntry
     } else if is_headless(args) {
         Startup::Headless
     } else {
@@ -89,6 +96,27 @@ fn main() {
     match startup(&args) {
         Startup::Version => {
             println!("{}", version_line());
+            return;
+        }
+        Startup::InstallDesktopEntry => {
+            let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("pick-me"));
+            match desktop::install(&exe, &desktop::data_home()) {
+                Ok(path) => println!("Installed {}", path.display()),
+                Err(err) => {
+                    eprintln!("pick-me: could not install the desktop entry: {err}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
+        Startup::RemoveDesktopEntry => {
+            match desktop::remove(&desktop::data_home()) {
+                Ok(()) => println!("Removed the desktop entry"),
+                Err(err) => {
+                    eprintln!("pick-me: could not remove the desktop entry: {err}");
+                    std::process::exit(1);
+                }
+            }
             return;
         }
         Startup::Headless => {
@@ -285,6 +313,10 @@ mod tests {
         assert_eq!(startup(&args(&["--version", "--snap"])), Startup::Version);
         assert_eq!(startup(&args(&["--snap"])), Startup::Headless);
         assert_eq!(startup(&args(&["--toggle"])), Startup::Interactive);
+        assert_eq!(startup(&args(&["--install-desktop-entry"])), Startup::InstallDesktopEntry);
+        assert_eq!(startup(&args(&["--remove-desktop-entry"])), Startup::RemoveDesktopEntry);
+        // The version flag still outranks a desktop-entry action.
+        assert_eq!(startup(&args(&["--version", "--install-desktop-entry"])), Startup::Version);
         assert_eq!(startup(&args(&[])), Startup::Interactive);
     }
 }
