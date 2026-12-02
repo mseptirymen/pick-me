@@ -1,6 +1,6 @@
 //! A tiny single-instance command socket.
 //!
-//! The menubar app owns the tray and overlays. A second launch (`color-picker --toggle`, from a
+//! The menubar app owns the tray and overlays. A second launch (`pick-me --toggle`, from a
 //! compositor key binding, or another script) connects to this socket instead of starting a
 //! second copy, so a key binding costs nothing and drives the running app.
 
@@ -83,8 +83,25 @@ pub fn serve(app: AppHandle<Shell>, panel: OverlayHandle<Panel>) {
 
 #[cfg(unix)]
 fn socket_path() -> std::path::PathBuf {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    dir.join("color-picker.sock")
+    socket_path_in(
+        std::env::var_os("XDG_RUNTIME_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir),
+    )
+}
+
+#[cfg(unix)]
+fn socket_path_in(dir: std::path::PathBuf) -> std::path::PathBuf {
+    dir.join("pick-me.sock")
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_socket_is_named_after_the_app() {
+        let dir = std::path::PathBuf::from("/run/user/1000");
+        assert_eq!(socket_path_in(dir.clone()), dir.join("pick-me.sock"));
+    }
 }

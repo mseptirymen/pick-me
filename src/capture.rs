@@ -103,7 +103,7 @@ fn temp_png(tag: &str) -> std::path::PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    std::env::temp_dir().join(format!("color-picker-{tag}-{}-{nanos}.png", std::process::id()))
+    std::env::temp_dir().join(format!("pick-me-{tag}-{}-{nanos}.png", std::process::id()))
 }
 
 fn read_and_remove(path: &std::path::Path) -> Result<Vec<u8>, CaptureError> {

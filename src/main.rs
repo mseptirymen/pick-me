@@ -1,4 +1,4 @@
-//! Color Picker: a menubar color picker built with Rune.
+//! Pick Me: a menubar color picker built with Rune.
 
 #![forbid(unsafe_code)]
 
@@ -54,7 +54,7 @@ fn open_shortcut(shell: &mut Shell, _tx: &mut Tx) {
 }
 
 fn main() {
-    rune::set_app_id("dev.mich.color-picker");
+    rune::set_app_id("dev.mich.pick-me");
     if is_headless() {
         preview();
         return;
@@ -79,20 +79,20 @@ fn preview() {
         poll: Some(picker::poll),
         on_key: Some(picker::on_key),
         scenes: &[("default", noop), ("copied", copied_scene), ("error", error_scene)],
-        ..AppSpec::new("Color Picker", PANEL_SIZE, Panel::default, picker::view)
+        ..AppSpec::new("Pick Me", PANEL_SIZE, Panel::default, picker::view)
     };
     rune::run(spec);
 }
 
 fn run(command: Option<&'static str>) {
     let spec = AppSpec::<Shell> {
-        ..AppSpec::new("Color Picker", (1.0, 1.0), Shell::default, shell_view)
+        ..AppSpec::new("Pick Me", (1.0, 1.0), Shell::default, shell_view)
     };
     let mut app = App::new(spec)
         .windowless()
         .accessory()
         .keep_running()
-        .global_shortcut_named("ctrl+alt+c", "open-color-picker", "Open the color picker", open_shortcut);
+        .global_shortcut_named("ctrl+alt+c", "open-picker", "Open the color picker", open_shortcut);
 
     let panel_overlay = app.overlay(
         OverlaySpec::new("panel", PANEL_SIZE, picker::view)
@@ -140,8 +140,8 @@ fn run(command: Option<&'static str>) {
     let tray_app = app.handle();
     let tray_panel = panel_overlay.clone();
     let tray = Tray::new(
-        TraySpec::new("dev.mich.color-picker", "Color Picker", tray_icon())
-            .tooltip("Color Picker — open with the shortcut or this icon")
+        TraySpec::new("dev.mich.pick-me", "Pick Me", tray_icon())
+            .tooltip("Pick Me — open with the shortcut or this icon")
             .menu(tray_menu()),
         move |event| match event {
             TrayEvent::Activate { .. } => tray_panel.update(|panel, tx| panel.show(tx)),
@@ -156,7 +156,7 @@ fn run(command: Option<&'static str>) {
         },
     );
     if let Err(err) = &tray {
-        eprintln!("color-picker: tray unavailable: {err}");
+        eprintln!("pick-me: tray unavailable: {err}");
     }
 
     ipc::serve(app.handle(), panel_overlay.clone());
@@ -173,7 +173,7 @@ fn run(command: Option<&'static str>) {
 
 fn tray_menu() -> Vec<TrayItem> {
     vec![
-        TrayItem::action("open", "Open Color Picker"),
+        TrayItem::action("open", "Open Pick Me"),
         TrayItem::action("pick", "Pick from Screen"),
         TrayItem::Separator,
         TrayItem::action("copy", "Copy Current Hex"),
