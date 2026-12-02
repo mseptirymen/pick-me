@@ -56,3 +56,6 @@ checksum. The release event is a push to `main` that touches
 then copies the formula into the tap. Do not move that trigger back onto tags.
 
 See `docs/superpowers/specs/2026-12-01-homebrew-packaging-design.md`.
+
+Every `uses:` in `.github/workflows` is pinned to a full commit SHA with the version in a trailing
+comment. Bump one deliberately, resolving the tag to its commit, and keep the comment accurate.
