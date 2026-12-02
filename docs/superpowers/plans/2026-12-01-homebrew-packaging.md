@@ -10,9 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-01-homebrew-packaging-design.md`
 
-> **Status:** Tasks 1-6 are implemented on `dist/homebrew`. Task 7 is pending a merge to
-> `main` and the maintainer's go-ahead, because it creates the tap repository, tags the
-> release, and publishes outside this repository.
+> **Status:** All seven tasks are implemented. Task 7 ran on 2026-12-02: `v0.1.0` is tagged, the
+> formula is published in `mseptirymen/homebrew-tap`, and the release workflow verified and shipped it.
 
 ## Global Constraints
 
