@@ -24,8 +24,7 @@ class PickMe < Formula
   end
 
   def install
-    system "cargo", "build", "--release", "--locked"
-    bin.install "target/release/pick-me"
+    system "cargo", "install", *std_cargo_args
     (share/"applications").install "packaging/dev.mich.pick-me.desktop"
     (share/"icons/hicolor/scalable/apps").install "assets/pick-me.svg"
   end
