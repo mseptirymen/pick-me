@@ -1,4 +1,4 @@
-# Color Picker — design
+# Pick Me — design
 
 A menubar-resident color picker built with [Rune](https://github.com/anomalyco/rune).
 
@@ -36,28 +36,28 @@ mapped layer surface can commit its first key policy before an explicit request 
 ## Single instance and triggers
 
 The first launch starts the menubar app. Later launches talk to it over
-`$XDG_RUNTIME_DIR/color-picker.sock` (mode 0600):
+`$XDG_RUNTIME_DIR/pick-me.sock` (mode 0600):
 
 ```sh
-color-picker --toggle   # show or hide the panel
-color-picker --open     # show the panel
-color-picker --pick     # start the screen eyedropper
+pick-me --toggle   # show or hide the panel
+pick-me --open     # show the panel
+pick-me --pick     # start the screen eyedropper
 ```
 
 This makes a compositor binding reliable:
 
 ```lua
 -- Hyprland 0.57+ (Lua)
-hl.bind("CTRL + ALT + C", hl.dsp.exec_cmd("/path/to/color-picker --toggle"))
+hl.bind("CTRL + ALT + C", hl.dsp.exec_cmd("/path/to/pick-me --toggle"))
 ```
 
-Hyprland's GlobalShortcuts portal registers `dev.mich.color-picker:open-color-picker` but ignores the
+Hyprland's GlobalShortcuts portal registers `dev.mich.pick-me:open-picker` but ignores the
 preferred chord, so the built-in shortcut does not fire until bound there. `hyprctl globalshortcuts`
 lists the action while the app runs; bind it with `hl.dsp.global(...)` if preferred.
 
 The built-in global shortcut is `ctrl+alt+c` (⌃⌥C — Control+Option+C — on macOS, Ctrl+Alt+C
 elsewhere). The app sets its desktop id with `rune::set_app_id`, and on Wayland the GlobalShortcuts
-portal needs the bundled `packaging/dev.mich.color-picker.desktop` installed; without a desktop entry
+portal needs the bundled `packaging/dev.mich.pick-me.desktop` installed; without a desktop entry
 the portal declines the shortcut. If the shortcut is still declined, the tray and the IPC commands
 work.
 
@@ -70,7 +70,7 @@ the app runs.
 
 ## Screen picking
 
-Press **Pick from screen** (or run `color-picker --pick`). The panel hides, a worker waits 240 ms for
+Press **Pick from screen** (or run `pick-me --pick`). The panel hides, a worker waits 240 ms for
 the compositor, captures the primary display, and decodes it to RGBA. The eyedropper overlay then
 shows the frozen frame.
 

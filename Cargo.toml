@@ -1,5 +1,5 @@
 [package]
-name = "color-picker"
+name = "pick-me"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
@@ -8,7 +8,7 @@ publish = false
 description = "A menubar color picker built with Rune"
 
 [[bin]]
-name = "color-picker"
+name = "pick-me"
 path = "src/main.rs"
 
 [dependencies]

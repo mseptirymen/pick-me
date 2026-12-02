@@ -186,7 +186,7 @@ impl Panel {
             match capture::capture(&target) {
                 Ok(capture) => overlay.update(move |eyedropper, tx| eyedropper.begin(capture, tx)),
                 Err(err) => {
-                    eprintln!("color-picker: {err}");
+                    eprintln!("pick-me: {err}");
                     let message = err.message();
                     handle.update(move |panel, tx| {
                         panel.picking = false;

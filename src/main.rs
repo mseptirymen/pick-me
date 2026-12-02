@@ -1,4 +1,4 @@
-//! Color Picker: a menubar color picker built with Rune.
+//! Pick Me: a menubar color picker built with Rune.
 
 #![forbid(unsafe_code)]
 
@@ -38,8 +38,8 @@ fn error_scene(panel: &mut Panel) {
     panel.notice = Some("Screen capture unavailable — install grim, spectacle, or import.".into());
 }
 
-fn is_headless() -> bool {
-    std::env::args().any(|arg| {
+fn is_headless(args: &[String]) -> bool {
+    args.iter().any(|arg| {
         matches!(
             arg.as_str(),
             "--snap" | "--tree" | "--script" | "--list-scenes" | "--list-windows" | "--trace" | "--strip" | "--video" | "--html" | "--desktop"
@@ -53,11 +53,49 @@ fn open_shortcut(shell: &mut Shell, _tx: &mut Tx) {
     }
 }
 
+/// What a launch does before any window, tray, or socket exists. The order of the checks is the
+/// contract: `--version` must never render a preview or open a panel.
+#[derive(Debug, PartialEq, Eq)]
+enum Startup {
+    Version,
+    Headless,
+    Interactive,
+}
+
+fn startup(args: &[String]) -> Startup {
+    if asks_for_version(args) {
+        Startup::Version
+    } else if is_headless(args) {
+        Startup::Headless
+    } else {
+        Startup::Interactive
+    }
+}
+
+/// The line `--version` prints. `brew test` matches the version inside it.
+fn version_line() -> String {
+    format!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
+}
+
+/// `--version` wins over every other flag, so asking for the version can never open a panel
+/// or talk to a running instance.
+fn asks_for_version(args: &[String]) -> bool {
+    args.iter().any(|arg| arg == "--version" || arg == "-V")
+}
+
 fn main() {
-    rune::set_app_id("dev.mich.color-picker");
-    if is_headless() {
-        preview();
-        return;
+    rune::set_app_id("dev.mich.pick-me");
+    let args: Vec<String> = std::env::args().collect();
+    match startup(&args) {
+        Startup::Version => {
+            println!("{}", version_line());
+            return;
+        }
+        Startup::Headless => {
+            preview();
+            return;
+        }
+        Startup::Interactive => {}
     }
     let command = ipc::command_from_args();
     if command.is_none() && ipc::try_send("ping") {
@@ -79,20 +117,20 @@ fn preview() {
         poll: Some(picker::poll),
         on_key: Some(picker::on_key),
         scenes: &[("default", noop), ("copied", copied_scene), ("error", error_scene)],
-        ..AppSpec::new("Color Picker", PANEL_SIZE, Panel::default, picker::view)
+        ..AppSpec::new("Pick Me", PANEL_SIZE, Panel::default, picker::view)
     };
     rune::run(spec);
 }
 
 fn run(command: Option<&'static str>) {
     let spec = AppSpec::<Shell> {
-        ..AppSpec::new("Color Picker", (1.0, 1.0), Shell::default, shell_view)
+        ..AppSpec::new("Pick Me", (1.0, 1.0), Shell::default, shell_view)
     };
     let mut app = App::new(spec)
         .windowless()
         .accessory()
         .keep_running()
-        .global_shortcut_named("ctrl+alt+c", "open-color-picker", "Open the color picker", open_shortcut);
+        .global_shortcut_named("ctrl+alt+c", "open-picker", "Open the color picker", open_shortcut);
 
     let panel_overlay = app.overlay(
         OverlaySpec::new("panel", PANEL_SIZE, picker::view)
@@ -140,8 +178,8 @@ fn run(command: Option<&'static str>) {
     let tray_app = app.handle();
     let tray_panel = panel_overlay.clone();
     let tray = Tray::new(
-        TraySpec::new("dev.mich.color-picker", "Color Picker", tray_icon())
-            .tooltip("Color Picker — open with the shortcut or this icon")
+        TraySpec::new("dev.mich.pick-me", "Pick Me", tray_icon())
+            .tooltip("Pick Me — open with the shortcut or this icon")
             .menu(tray_menu()),
         move |event| match event {
             TrayEvent::Activate { .. } => tray_panel.update(|panel, tx| panel.show(tx)),
@@ -156,7 +194,7 @@ fn run(command: Option<&'static str>) {
         },
     );
     if let Err(err) = &tray {
-        eprintln!("color-picker: tray unavailable: {err}");
+        eprintln!("pick-me: tray unavailable: {err}");
     }
 
     ipc::serve(app.handle(), panel_overlay.clone());
@@ -173,7 +211,7 @@ fn run(command: Option<&'static str>) {
 
 fn tray_menu() -> Vec<TrayItem> {
     vec![
-        TrayItem::action("open", "Open Color Picker"),
+        TrayItem::action("open", "Open Pick Me"),
         TrayItem::action("pick", "Pick from Screen"),
         TrayItem::Separator,
         TrayItem::action("copy", "Copy Current Hex"),
@@ -209,4 +247,44 @@ fn tray_icon() -> TrayIcon {
         }
     }
     TrayIcon::rgba(SIZE, SIZE, pixels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_version_line_names_the_app_and_its_version() {
+        assert_eq!(version_line(), format!("pick-me {}", env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn only_the_version_flags_ask_for_a_version() {
+        let args = |rest: &[&str]| {
+            std::iter::once("pick-me".to_string())
+                .chain(rest.iter().map(|arg| arg.to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert!(asks_for_version(&args(&["--version"])));
+        assert!(asks_for_version(&args(&["-V"])));
+        assert!(!asks_for_version(&args(&[])));
+        assert!(!asks_for_version(&args(&["--toggle"])));
+        // The version flag wins even when a command flag rides along.
+        assert!(asks_for_version(&args(&["--version", "--toggle"])));
+    }
+
+    #[test]
+    fn the_version_flag_wins_over_every_other_startup_mode() {
+        let args = |rest: &[&str]| {
+            std::iter::once("pick-me".to_string())
+                .chain(rest.iter().map(|arg| arg.to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(startup(&args(&["--version"])), Startup::Version);
+        // A headless flag must not turn `--version` into a rendered preview.
+        assert_eq!(startup(&args(&["--version", "--snap"])), Startup::Version);
+        assert_eq!(startup(&args(&["--snap"])), Startup::Headless);
+        assert_eq!(startup(&args(&["--toggle"])), Startup::Interactive);
+        assert_eq!(startup(&args(&[])), Startup::Interactive);
+    }
 }
