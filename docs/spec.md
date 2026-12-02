@@ -44,17 +44,22 @@ color-picker --open     # show the panel
 color-picker --pick     # start the screen eyedropper
 ```
 
-This makes a compositor binding reliable even when the desktop's GlobalShortcuts portal declines the
-app's shortcut:
+This makes a compositor binding reliable:
 
-```ini
-# Hyprland
-bind = SUPER ALT, C, exec, color-picker --toggle
+```lua
+-- Hyprland 0.57+ (Lua)
+hl.bind("CTRL + ALT + C", hl.dsp.exec_cmd("/path/to/color-picker --toggle"))
 ```
 
-The built-in global shortcut is `mod+alt+c` (⌘⌥C on macOS, Ctrl+Alt+C elsewhere). On Wayland the
-GlobalShortcuts portal may ask for permission once; if it is declined, the tray and the IPC commands
-still work.
+Hyprland's GlobalShortcuts portal registers `dev.mich.color-picker:open-color-picker` but ignores the
+preferred chord, so the built-in shortcut does not fire until bound there. `hyprctl globalshortcuts`
+lists the action while the app runs; bind it with `hl.dsp.global(...)` if preferred.
+
+The built-in global shortcut is `ctrl+alt+c` (⌃⌥C — Control+Option+C — on macOS, Ctrl+Alt+C
+elsewhere). The app sets its desktop id with `rune::set_app_id`, and on Wayland the GlobalShortcuts
+portal needs the bundled `packaging/dev.mich.color-picker.desktop` installed; without a desktop entry
+the portal declines the shortcut. If the shortcut is still declined, the tray and the IPC commands
+work.
 
 ## Picker
 

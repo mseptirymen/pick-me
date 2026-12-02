@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Color Picker
+Comment=Pick and copy colors, including from the screen
+Exec=color-picker --toggle
+Icon=color-picker
+Terminal=false
+Categories=Graphics;
+Keywords=color;picker;eyedropper;hex;
+StartupWMClass=dev.mich.color-picker

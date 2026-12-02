@@ -29,8 +29,20 @@ rustup toolchain install 1.99.1
 cargo run --release
 ```
 
-The app starts in the menu bar/tray with no window. Open the picker with **⌘⌥C** on macOS or
-**Ctrl+Alt+C** elsewhere, or click the tray icon.
+The app starts in the menu bar/tray with no window. Open the picker with **Ctrl+Alt+C**
+(**⌃⌥C** — Control+Option+C — on macOS), or click the tray icon.
+
+On Wayland, the GlobalShortcuts portal only accepts an app with a desktop entry. Install the
+bundled one, pointing its `Exec` at the binary you run:
+
+```sh
+mkdir -p ~/.local/share/applications
+sed "s|^Exec=.*|Exec=$PWD/target/debug/color-picker --toggle|" \
+  packaging/dev.mich.color-picker.desktop \
+  > ~/.local/share/applications/dev.mich.color-picker.desktop
+```
+
+Restart the app after installing it. The portal may still ask once for permission.
 
 ```sh
 color-picker --toggle   # show/hide the panel in the running instance
@@ -39,15 +51,29 @@ color-picker --pick     # start the screen eyedropper
 ```
 
 `--toggle` etc. talk to the already-running instance over `$XDG_RUNTIME_DIR/color-picker.sock`, so
-they are cheap to bind to a compositor shortcut:
+they are cheap to bind to a compositor shortcut. That is the reliable trigger on Wayland:
 
-```ini
-# Hyprland
-bind = SUPER ALT, C, exec, color-picker --toggle
+```lua
+-- Hyprland 0.57+ (Lua). Use the absolute path to the binary you run.
+hl.bind("CTRL + ALT + C", hl.dsp.exec_cmd("/home/mich/projects/color-picker/target/debug/color-picker --toggle"))
 ```
 
-On Wayland the GlobalShortcuts portal may ask for permission once; if it is declined, the tray and
-the `--toggle` command still work.
+Hyprland's GlobalShortcuts portal registers the app's action but **ignores its preferred chord**, so
+the built-in shortcut will not fire there until you bind it. While the app is running,
+`hyprctl globalshortcuts` lists the action:
+
+```
+dev.mich.color-picker:open-color-picker -> Open the color picker
+```
+
+You can bind that action instead of `exec`:
+
+```lua
+hl.bind("CTRL + ALT + C", hl.dsp.global("dev.mich.color-picker:open-color-picker"))
+```
+
+KDE's portal dialog lets you choose the chord; on X11, Windows and macOS the native shortcut works
+directly.
 
 ## Screen picking
 

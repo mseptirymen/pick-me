@@ -54,6 +54,7 @@ fn open_shortcut(shell: &mut Shell, _tx: &mut Tx) {
 }
 
 fn main() {
+    rune::set_app_id("dev.mich.color-picker");
     if is_headless() {
         preview();
         return;
@@ -91,7 +92,7 @@ fn run(command: Option<&'static str>) {
         .windowless()
         .accessory()
         .keep_running()
-        .global_shortcut_named("mod+alt+c", "open-color-picker", "Open the color picker", open_shortcut);
+        .global_shortcut_named("ctrl+alt+c", "open-color-picker", "Open the color picker", open_shortcut);
 
     let panel_overlay = app.overlay(
         OverlaySpec::new("panel", PANEL_SIZE, picker::view)

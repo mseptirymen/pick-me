@@ -16,7 +16,7 @@ use crate::eyedropper::Eyedropper;
 pub const PANEL_SIZE: (f32, f32) = (320.0, 448.0);
 const INNER_WIDTH: f32 = PANEL_SIZE.0 - 28.0;
 const SV_HEIGHT: f32 = 150.0;
-const SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌘⌥C" } else { "Ctrl+Alt+C" };
+const SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌃⌥C" } else { "Ctrl+Alt+C" };
 
 fn default_color() -> Rgb {
     Rgb::new(79, 141, 247)

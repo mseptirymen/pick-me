@@ -30,3 +30,18 @@ timeout 10 ./target/debug/color-picker --open
 
 The app also has a single-instance socket: `color-picker --toggle`, `--open`, `--pick` drive the
 running instance instead of starting another copy.
+
+On Wayland the global shortcut needs the desktop entry in `packaging/` installed under
+`~/.local/share/applications` (see the README); without it the portal declines the shortcut.
+
+On Hyprland 0.57+ the portal registers the action but ignores the preferred chord. Bind it in the
+Lua config, or bind `--toggle`:
+
+```lua
+hl.bind("CTRL + ALT + C", hl.dsp.exec_cmd("/path/to/color-picker --toggle"))
+```
+
+## Shortcut safety
+
+The shortcut is `ctrl+alt+c` (Control+Option+C on macOS), a literal Control chord on both platforms
+rather than Cmd on macOS. Do not change it to a Cmd/`mod` chord without checking macOS menu conflicts.
