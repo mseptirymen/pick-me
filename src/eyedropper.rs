@@ -22,20 +22,28 @@ pub struct Eyedropper {
     image: (u32, u32),
     cursor: Option<(f32, f32)>,
     reassert_keys: bool,
-    panel: OverlayHandle<Panel>,
+    panel: Option<OverlayHandle<Panel>>,
     handle: Option<OverlayHandle<Eyedropper>>,
+    /// The last committed pick, kept for tests and debugging.
+    pub last_pick: Option<Rgb>,
 }
 
 impl Eyedropper {
     pub fn new(panel: OverlayHandle<Panel>) -> Self {
+        Self { panel: Some(panel), ..Self::preview() }
+    }
+
+    /// A handle-free instance for the headless preview and tests.
+    pub fn preview() -> Self {
         Self {
             pixels: None,
             rgba: Arc::new(Vec::new()),
             image: (0, 0),
             cursor: None,
             reassert_keys: false,
-            panel,
+            panel: None,
             handle: None,
+            last_pick: None,
         }
     }
 
@@ -61,12 +69,15 @@ impl Eyedropper {
     }
 
     fn finish(&mut self, color: Option<Rgb>) {
+        self.last_pick = color;
         if let Some(handle) = &self.handle {
             handle.release_keys();
             handle.hide();
         }
-        let panel = self.panel.clone();
-        panel.update(move |panel, tx| panel.restore_pick(color, tx));
+        if let Some(panel) = &self.panel {
+            let panel = panel.clone();
+            panel.update(move |panel, tx| panel.restore_pick(color, tx));
+        }
         self.pixels = None;
         self.rgba = Arc::new(Vec::new());
         self.image = (0, 0);
@@ -228,6 +239,51 @@ pub fn view(eyedropper: &Eyedropper, cx: &mut Cx<Eyedropper>) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rune::{Env, Runtime};
+
+    fn preview_state() -> Eyedropper {
+        let n = 100u32;
+        let mut rgba = Vec::with_capacity((n * n * 4) as usize);
+        for _y in 0..n {
+            for x in 0..n {
+                if x < n / 2 {
+                    rgba.extend_from_slice(&[255, 0, 0, 255]);
+                } else {
+                    rgba.extend_from_slice(&[0, 0, 255, 255]);
+                }
+            }
+        }
+        let pixels = Pixels::new();
+        pixels.set(n, n, rgba.clone());
+        let mut eyedropper = Eyedropper::preview();
+        eyedropper.pixels = Some(pixels);
+        eyedropper.rgba = Arc::new(rgba);
+        eyedropper.image = (n, n);
+        eyedropper
+    }
+
+    #[test]
+    fn clicking_the_screenshot_sets_the_picked_colour() {
+        let mut runtime = Runtime::new(preview_state(), view, (1000.0, 700.0), Env::new(true, 1.0));
+        runtime.frame(0.0);
+        runtime.pointer_down(100.0, 300.0);
+        runtime.pointer_up(100.0, 300.0);
+        runtime.frame(0.0);
+        assert_eq!(runtime.state.last_pick, Some(Rgb::new(255, 0, 0)));
+        assert!(runtime.state.pixels.is_none(), "the capture is released");
+    }
+
+    #[test]
+    fn the_cancel_button_drops_the_capture() {
+        let mut runtime = Runtime::new(preview_state(), view, (1000.0, 700.0), Env::new(true, 1.0));
+        runtime.frame(0.0);
+        let (x, y) = runtime.find("cancel").expect("cancel chip is drawn");
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+        runtime.frame(0.0);
+        assert_eq!(runtime.state.last_pick, None);
+        assert!(runtime.state.pixels.is_none(), "the capture is released");
+    }
 
     fn image() -> Vec<u8> {
         vec![

@@ -559,4 +559,23 @@ mod tests {
         assert!(panel.hex_invalid);
         assert_eq!(panel.rgb(), default_color());
     }
+
+    #[test]
+    fn clicking_the_scrim_dismisses_the_panel_but_the_card_does_not() {
+        let mut panel = state();
+        panel.visible = true;
+        let mut runtime = Runtime::new(panel, view, (1000.0, 700.0), Env::new(true, 1.0));
+        runtime.frame(0.0);
+
+        // The card sits at (340, 64, 320, 448); its padding is a non-control part of the card.
+        runtime.pointer_down(345.0, 69.0);
+        runtime.pointer_up(345.0, 69.0);
+        runtime.frame(0.0);
+        assert!(runtime.state.visible, "a press on the card keeps it open");
+
+        runtime.pointer_down(20.0, 650.0);
+        runtime.pointer_up(20.0, 650.0);
+        runtime.frame(0.0);
+        assert!(!runtime.state.visible, "a press on the scrim closes it");
+    }
 }
