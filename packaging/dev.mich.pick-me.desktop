@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=Color Picker
+Name=Pick Me
 Comment=Pick and copy colors, including from the screen
-Exec=color-picker --toggle
-Icon=color-picker
+Exec=pick-me --toggle
+Icon=pick-me
 Terminal=false
 Categories=Graphics;
 Keywords=color;picker;eyedropper;hex;
-StartupWMClass=dev.mich.color-picker
+StartupWMClass=dev.mich.pick-me
