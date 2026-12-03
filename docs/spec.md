@@ -5,9 +5,10 @@ A menubar-resident color picker built with [Rune](https://github.com/anomalyco/r
 ## Intent
 
 Pick a color, copy it in whatever format the moment needs, and sample colors straight off the
-screen — without a browser tab or a document window. The app lives in the tray/menu bar, opens from
-a global shortcut or a compositor key binding, and dismisses when the panel loses focus, Escape is
-pressed, or the scrim is clicked.
+screen — without a browser tab or a document window. The app lives in the tray/menu bar. The global
+shortcut (or a compositor key binding) goes straight to picking from the screen; the tray item opens
+the picker directly. The panel dismisses when it loses focus, Escape is pressed, or the scrim is
+clicked.
 
 ## Shell
 
@@ -39,7 +40,7 @@ The first launch starts the menubar app. Later launches talk to it over
 `$XDG_RUNTIME_DIR/pick-me.sock` (mode 0600):
 
 ```sh
-pick-me --toggle   # show or hide the panel
+pick-me --toggle   # start a screen pick, or cancel one in progress
 pick-me --open     # show the panel
 pick-me --pick     # start the screen eyedropper
 ```
@@ -70,15 +71,18 @@ the app runs.
 
 ## Screen picking
 
-Press **Pick from screen** (or run `pick-me --pick`). The panel hides, a worker waits 240 ms for
-the compositor, captures the primary display, and decodes it to RGBA. The eyedropper overlay then
-shows the frozen frame.
+The global shortcut starts a screen pick directly, as does **Pick from screen** or
+`pick-me --pick`. The panel hides, a worker waits 240 ms for the compositor, captures the primary
+display, and decodes it to RGBA. The eyedropper overlay then shows the frozen frame.
 
 - Pointer moves drive a crosshair, a magnifier loupe (a cropped `pixels_wrap`) and a live hex chip.
-- A click samples the RGBA buffer, hides the overlay and restores the panel with the picked color.
-- The **Cancel** button returns to the panel without changing the color. The overlay never takes the
-  keyboard, so there is no Escape path there by design.
-- A failed capture reopens the panel with a short inline notice; the real error goes to stderr.
+- A click samples the RGBA buffer, copies the picked HEX to the clipboard, hides the overlay and
+  opens the panel with that color.
+- Pressing the shortcut again cancels a pick in progress. The **Cancel** button returns to the panel
+  without changing the color or touching the clipboard. The overlay never takes the keyboard, so
+  there is no Escape path there by design.
+- A capture that cannot start or fails reopens the panel with a short inline notice; the real error
+  goes to stderr.
 
 ### Capture backends
 

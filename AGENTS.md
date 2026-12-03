@@ -47,6 +47,10 @@ hl.bind("CTRL + ALT + C", hl.dsp.exec_cmd("/path/to/pick-me --toggle"))
 The shortcut is `ctrl+alt+c` (Control+Option+C on macOS), a literal Control chord on both platforms
 rather than Cmd on macOS. Do not change it to a Cmd/`mod` chord without checking macOS menu conflicts.
 
+The shortcut starts the screen eyedropper, not the panel: a click copies the picked HEX and opens the
+panel with that color, and a second press cancels a pick in progress. `--toggle` shares that path;
+`--open` is the way to open the panel directly (as the tray icon does).
+
 ## Releases
 
 A tag alone publishes nothing. The formula carries the `sha256` of the tag tarball, and that

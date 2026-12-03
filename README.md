@@ -6,7 +6,7 @@ anywhere on screen.
 
 - Saturation/value square, hue bar, and an editable hex field
 - Copy HEX, RGB, or HSL with one click
-- Screen eyedropper with a live magnifier loupe
+- Screen eyedropper with a live magnifier loupe; a click copies the hex and opens the picker
 - Follows the system light/dark theme
 - Single instance: later launches drive the running app over a Unix socket
 
@@ -33,7 +33,9 @@ brew trust mseptirymen/tap
 brew install mseptirymen/tap/pick-me
 ```
 
-Open it with **Ctrl+Alt+C** (**⌃⌥C** — Control+Option+C — on macOS) or from the tray icon.
+Press **Ctrl+Alt+C** (**⌃⌥C** — Control+Option+C — on macOS) to pick from the screen: click any
+pixel, its hex goes to the clipboard, and the picker opens with that color. The tray icon opens the
+picker directly.
 
 To update, run the same command again — it fetches the latest release and replaces the binary in
 place. If it is already running, quit it from the tray and start it once more.

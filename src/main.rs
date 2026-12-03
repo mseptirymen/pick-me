@@ -158,7 +158,7 @@ fn run(command: Option<&'static str>) {
         .windowless()
         .accessory()
         .keep_running()
-        .global_shortcut_named("ctrl+alt+c", "open-picker", "Open the color picker", open_shortcut);
+        .global_shortcut_named("ctrl+alt+c", "open-picker", "Pick a color from the screen", open_shortcut);
 
     let panel_overlay = app.overlay(
         OverlaySpec::new("panel", PANEL_SIZE, picker::view)
@@ -213,7 +213,7 @@ fn run(command: Option<&'static str>) {
             TrayEvent::Activate { .. } => tray_panel.update(|panel, tx| panel.show(tx)),
             TrayEvent::Menu(id) => match id.as_str() {
                 "open" => tray_panel.update(|panel, tx| panel.show(tx)),
-                "pick" => tray_panel.update(|panel, _| panel.start_eyedropper()),
+                "pick" => tray_panel.update(|panel, tx| panel.start_eyedropper(tx)),
                 "copy" => tray_panel.update(|panel, tx| panel.copy(CopyKind::Hex, tx)),
                 "quit" => tray_app.quit(),
                 _ => {}
@@ -228,7 +228,7 @@ fn run(command: Option<&'static str>) {
     ipc::serve(app.handle(), panel_overlay.clone());
     match command {
         Some("open") => panel_overlay.update(|panel, tx| panel.show(tx)),
-        Some("pick") => panel_overlay.update(|panel, _| panel.start_eyedropper()),
+        Some("pick") => panel_overlay.update(|panel, tx| panel.start_eyedropper(tx)),
         Some("toggle") => panel_overlay.update(|panel, tx| panel.toggle(tx)),
         _ => {}
     }

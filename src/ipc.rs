@@ -62,7 +62,7 @@ pub fn serve(app: AppHandle<Shell>, panel: OverlayHandle<Panel>) {
                 let _ = std::io::BufReader::new(stream).read_line(&mut line);
                 match line.trim() {
                     "open" => panel.update(|panel, tx| panel.show(tx)),
-                    "pick" => panel.update(|panel, _| panel.start_eyedropper()),
+                    "pick" => panel.update(|panel, tx| panel.start_eyedropper(tx)),
                     "toggle" => panel.update(|panel, tx| panel.toggle(tx)),
                     "copy" => panel.update(|panel, tx| panel.copy(CopyKind::Hex, tx)),
                     "quit" => {

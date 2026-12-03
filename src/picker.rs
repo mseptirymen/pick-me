@@ -146,35 +146,41 @@ impl Panel {
         self.visible = false;
     }
 
+    /// The app's main entry point (the global shortcut and `--toggle`): start a screen pick,
+    /// or cancel one that is already in progress.
     pub fn toggle(&mut self, tx: &mut Tx) {
-        if self.visible {
-            self.hide();
+        if self.picking {
+            self.cancel_pick();
         } else {
-            self.show(tx);
+            self.start_eyedropper(tx);
         }
     }
 
-    /// Return from the eyedropper with its result (or `None` on cancel).
+    /// Return from the eyedropper with its result (or `None` on cancel). A real pick copies its
+    /// hex before the picker opens; a cancel leaves the clipboard alone.
     pub fn restore_pick(&mut self, color: Option<Rgb>, tx: &mut Tx) {
         self.picking = false;
         if let Some(color) = color {
             self.set_color(color);
+            self.copy(CopyKind::Hex, tx);
         }
         self.show(tx);
     }
 
-    /// Capture the primary display on a worker thread, then show the picking overlay.
-    pub fn start_eyedropper(&mut self) {
+    /// Capture the primary display on a worker thread, then show the picking overlay. A capture
+    /// that cannot start reopens the panel with the reason, so the shortcut never leaves the
+    /// user with nothing on screen.
+    pub fn start_eyedropper(&mut self, tx: &mut Tx) {
         if self.picking {
             return;
         }
         let Some(handle) = self.handle.clone() else { return };
         let Some(overlay) = self.eyedropper.clone() else {
-            self.notice = Some("Screen picking is unavailable.".into());
+            self.show_notice("Screen picking is unavailable.".into(), tx);
             return;
         };
         let Some(target) = capture::Target::primary() else {
-            self.notice = Some(capture::CaptureError::NoDisplay.message());
+            self.show_notice(capture::CaptureError::NoDisplay.message(), tx);
             return;
         };
         self.picking = true;
@@ -190,12 +196,17 @@ impl Panel {
                     let message = err.message();
                     handle.update(move |panel, tx| {
                         panel.picking = false;
-                        panel.notice = Some(message);
-                        panel.show(tx);
+                        panel.show_notice(message, tx);
                     });
                 }
             }
         });
+    }
+
+    /// Open the panel with a notice. `show` clears stale notices, so set this one after it.
+    fn show_notice(&mut self, message: String, tx: &mut Tx) {
+        self.show(tx);
+        self.notice = Some(message);
     }
 
     pub fn cancel_pick(&mut self) {
@@ -459,7 +470,7 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
         .border(1.0, theme.card_border)
         .fill(theme.bg)
         .hover(theme.hover)
-        .on_press_tx(|panel: &mut Panel, _| panel.start_eyedropper())
+        .on_press_tx(|panel: &mut Panel, tx| panel.start_eyedropper(tx))
         .child(icon(&EYEDROPPER_ICON, 15.0).color(theme.text))
         .child(text("Pick from screen").font(type_::BODY).color(theme.text));
 
@@ -509,7 +520,7 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Env, Runtime};
+    use rune::{App, AppSpec, Env, OverlaySpec, Runtime};
 
     fn state() -> Panel {
         Panel::default()
@@ -517,6 +528,23 @@ mod tests {
 
     fn rect(runtime: &Runtime<Panel>, key: &str) -> [f32; 4] {
         runtime.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).0
+    }
+
+    /// A runtime whose panel has real overlay handles, for the paths that show or hide an
+    /// overlay. The app stays alive so the handles have a host.
+    fn runtime_with_overlays(panel: Panel) -> (App<Panel>, Runtime<Panel>) {
+        let spec = AppSpec::<Panel> { ..AppSpec::new("Pick Me", PANEL_SIZE, Panel::default, view) };
+        let mut app = App::new(spec).windowless();
+        let panel_overlay = app.overlay(OverlaySpec::new("panel", PANEL_SIZE, view), Panel::default());
+        let eyedropper_overlay = app.overlay(
+            OverlaySpec::new("eyedropper", (800.0, 600.0), crate::eyedropper::view),
+            Eyedropper::preview(),
+        );
+        let mut panel = panel;
+        panel.set_handle(panel_overlay);
+        panel.attach_eyedropper(eyedropper_overlay);
+        let runtime = Runtime::new(panel, view, PANEL_SIZE, Env::new(true, 2.0));
+        (app, runtime)
     }
 
     #[test]
@@ -558,6 +586,53 @@ mod tests {
         panel.on_hex_submit();
         assert!(panel.hex_invalid);
         assert_eq!(panel.rgb(), default_color());
+    }
+
+    #[test]
+    fn a_pick_copies_its_hex_and_opens_the_panel() {
+        let mut runtime = Runtime::new(state(), view, PANEL_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        runtime.update(|panel, tx| panel.restore_pick(Some(Rgb::new(255, 0, 0)), tx));
+        runtime.frame(0.0);
+        assert_eq!(runtime.copy_request.as_deref(), Some("#FF0000"));
+        assert_eq!(runtime.state.rgb(), Rgb::new(255, 0, 0));
+        assert_eq!(runtime.state.hex.text, "#FF0000");
+        assert_eq!(runtime.state.copied, Some(CopyKind::Hex));
+        assert!(runtime.state.visible, "the picker opens after a pick");
+    }
+
+    #[test]
+    fn a_cancelled_pick_copies_nothing() {
+        let mut runtime = Runtime::new(state(), view, PANEL_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        runtime.update(|panel, tx| panel.restore_pick(None, tx));
+        runtime.frame(0.0);
+        assert!(runtime.copy_request.is_none(), "cancel keeps the clipboard alone");
+        assert!(runtime.state.visible, "cancel still returns to the picker");
+    }
+
+    #[test]
+    fn the_shortcut_starts_a_screen_pick_instead_of_the_picker() {
+        let (_app, mut runtime) = runtime_with_overlays(state());
+        runtime.frame(0.0);
+        runtime.update(|panel, tx| panel.toggle(tx));
+        runtime.frame(0.0);
+        // No display is attached to a test process, so the pick fails at its first step; the
+        // notice proves the shortcut went to the eyedropper rather than opening the picker.
+        assert_eq!(runtime.state.notice.as_deref(), Some("No display to capture."));
+        assert!(runtime.state.visible, "a failed pick surfaces the picker with the reason");
+    }
+
+    #[test]
+    fn the_shortcut_cancels_a_pick_in_progress() {
+        let mut panel = state();
+        panel.picking = true;
+        let (_app, mut runtime) = runtime_with_overlays(panel);
+        runtime.frame(0.0);
+        runtime.update(|panel, tx| panel.toggle(tx));
+        runtime.frame(0.0);
+        assert!(!runtime.state.picking, "a second press cancels the pick");
+        assert!(!runtime.state.visible, "cancelling does not open the picker");
     }
 
     #[test]
