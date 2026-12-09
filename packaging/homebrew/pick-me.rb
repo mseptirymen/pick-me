@@ -1,8 +1,8 @@
 class PickMe < Formula
   desc "Menubar color picker that picks colors from anywhere on screen"
   homepage "https://github.com/mseptirymen/pick-me"
-  url "https://github.com/mseptirymen/pick-me/archive/refs/tags/v0.1.1.tar.gz"
-  sha256 "0cf057a5803ceff65075f22cc51fe3d87fa46c52c88d32faa25d2479fde5bb31"
+  url "https://github.com/mseptirymen/pick-me/archive/refs/tags/v0.2.0.tar.gz"
+  sha256 "157cf9c359561abb32464bebbe3b8e4a0c889c7495441ed7d06d8a879f8cc7e7"
   license "MIT"
 
   livecheck do
