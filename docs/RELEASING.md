@@ -41,7 +41,14 @@ git add Cargo.toml Cargo.lock && git commit -m "chore: release 0.1.2"
 git push
 ```
 
+Wait for that push's `ci` run to finish **green** before tagging. The release guard compares
+`Cargo.toml` with the formula only once the tag exists, so a tag pushed while the bump's run is
+still in flight makes the guard see the new tag and the old formula and fail. With the tag absent,
+the guard has nothing to match and passes.
+
 ## 4. Tag it
+
+Only after the version-bump run is green:
 
 ```sh
 git tag -a v0.1.2 -m "pick-me 0.1.2"
