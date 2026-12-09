@@ -174,7 +174,7 @@ fn run(command: Option<&'static str>) {
             .on_key(picker::on_key)
             .on_focus(picker::on_focus)
             .poll(picker::poll),
-        Panel::default(),
+        Panel::with_startup(command),
     );
 
     let eyedropper = app.overlay(
@@ -226,11 +226,27 @@ fn run(command: Option<&'static str>) {
     }
 
     ipc::serve(app.handle(), panel_overlay.clone());
-    match command {
-        Some("open") => panel_overlay.update(|panel, tx| panel.show(tx)),
-        Some("pick") => panel_overlay.update(|panel, tx| panel.start_eyedropper(tx)),
-        Some("toggle") => panel_overlay.update(|panel, tx| panel.toggle(tx)),
-        _ => {}
+
+    // Updates queued before `app.run()` are dropped: the overlay loop is not live yet, and a
+    // fresh launch from the shortcut (or `--open`/`--pick`) would do nothing. Keep nudging the
+    // panel until one update runs, then apply the launch command there.
+    if command.is_some() {
+        let panel = panel_overlay.clone();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        std::thread::spawn(move || {
+            for _ in 0..200 {
+                let probe = done.clone();
+                panel.update(move |panel, tx| {
+                    if picker::run_pending(panel, tx) {
+                        probe.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                });
+                if done.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        });
     }
 
     app.run();

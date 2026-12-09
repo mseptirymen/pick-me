@@ -72,6 +72,13 @@ pub struct Panel {
     visible: bool,
     shown_at: Option<Instant>,
     reassert_keys: bool,
+    /// A launch command waiting for the overlay loop's first poll. Updates queued before the
+    /// loop is live are dropped, so `--toggle` applies itself once the panel runs.
+    pending: Option<&'static str>,
+    /// A pick hides the panel while the mouse button is still down. Show it only after the
+    /// click's press and release are over, or the press is replayed on the new scrim and
+    /// dismisses the picker immediately.
+    pending_show: bool,
     handle: Option<OverlayHandle<Panel>>,
     eyedropper: Option<OverlayHandle<Eyedropper>>,
 }
@@ -90,9 +97,19 @@ impl Default for Panel {
             visible: false,
             shown_at: None,
             reassert_keys: false,
+            pending: None,
+            pending_show: false,
             handle: None,
             eyedropper: None,
         }
+    }
+}
+
+impl Panel {
+    /// A panel that runs `command` (`open`, `pick` or `toggle`) on its first poll. A launch
+    /// command cannot be queued as an update: the overlay loop is not live yet and drops it.
+    pub fn with_startup(command: Option<&'static str>) -> Self {
+        Self { pending: command, ..Self::default() }
     }
 }
 
@@ -128,6 +145,7 @@ impl Panel {
         }
         self.visible = true;
         self.shown_at = Some(Instant::now());
+        self.pending_show = false;
         self.reassert_keys = true;
         self.notice = None;
         let end = self.hex.text.len();
@@ -139,6 +157,7 @@ impl Panel {
     }
 
     pub fn hide(&mut self) {
+        self.pending_show = false;
         if let Some(handle) = &self.handle {
             handle.release_keys();
             handle.hide();
@@ -164,7 +183,13 @@ impl Panel {
             self.set_color(color);
             self.copy(CopyKind::Hex, tx);
         }
-        self.show(tx);
+        if self.handle.is_some() {
+            // Map the panel after the pick's click has finished, not in the middle of its press.
+            self.pending_show = true;
+            tx.wake_after(Duration::from_millis(200));
+        } else {
+            self.show(tx);
+        }
     }
 
     /// Capture the primary display on a worker thread, then show the picking overlay. A capture
@@ -251,7 +276,32 @@ impl Panel {
     }
 }
 
-pub fn poll(panel: &mut Panel, _time: f64, _tx: &mut Tx) -> bool {
+/// Drive the panel from a launch or socket command.
+pub fn run_command(panel: &mut Panel, command: &str, tx: &mut Tx) {
+    match command {
+        "open" => panel.show(tx),
+        "pick" => panel.start_eyedropper(tx),
+        "toggle" => panel.toggle(tx),
+        _ => {}
+    }
+}
+
+/// Run the launch command once an update reaches the live overlay loop. Returns whether a
+/// command ran; the command runs at most once.
+pub fn run_pending(panel: &mut Panel, tx: &mut Tx) -> bool {
+    let Some(command) = panel.pending.take() else { return false };
+    run_command(panel, command, tx);
+    true
+}
+
+pub fn poll(panel: &mut Panel, _time: f64, tx: &mut Tx) -> bool {
+    if run_pending(panel, tx) {
+        return true;
+    }
+    if panel.pending_show {
+        panel.show(tx);
+        return true;
+    }
     if panel.reassert_keys {
         panel.reassert_keys = false;
         if let Some(handle) = &panel.handle {
@@ -589,6 +639,30 @@ mod tests {
     }
 
     #[test]
+    fn a_startup_command_runs_on_the_first_poll() {
+        let mut runtime =
+            Runtime::new(Panel::with_startup(Some("open")), view, PANEL_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        runtime.update(|panel, tx| {
+            poll(panel, 0.0, tx);
+        });
+        runtime.frame(0.0);
+        assert!(runtime.state.visible, "the launch command opens the panel");
+        assert!(runtime.state.pending.is_none(), "the command runs once");
+    }
+
+    #[test]
+    fn a_startup_toggle_starts_the_screen_pick() {
+        let (_app, mut runtime) = runtime_with_overlays(Panel::with_startup(Some("toggle")));
+        runtime.frame(0.0);
+        runtime.update(|panel, tx| {
+            poll(panel, 0.0, tx);
+        });
+        runtime.frame(0.0);
+        assert_eq!(runtime.state.notice.as_deref(), Some("No display to capture."));
+    }
+
+    #[test]
     fn a_pick_copies_its_hex_and_opens_the_panel() {
         let mut runtime = Runtime::new(state(), view, PANEL_SIZE, Env::new(true, 2.0));
         runtime.frame(0.0);
@@ -633,6 +707,20 @@ mod tests {
         runtime.frame(0.0);
         assert!(!runtime.state.picking, "a second press cancels the pick");
         assert!(!runtime.state.visible, "cancelling does not open the picker");
+    }
+
+    #[test]
+    fn the_picker_opens_after_the_pick_click_finishes() {
+        let (_app, mut runtime) = runtime_with_overlays(state());
+        runtime.frame(0.0);
+        runtime.update(|panel, tx| panel.restore_pick(Some(Rgb::new(255, 0, 0)), tx));
+        assert!(runtime.state.pending_show, "the panel waits for the click to finish");
+        assert!(!runtime.state.visible, "the panel is not mapped during the click");
+        runtime.update(|panel, tx| {
+            poll(panel, 0.0, tx);
+        });
+        runtime.frame(0.0);
+        assert!(runtime.state.visible, "the picker opens after the click");
     }
 
     #[test]
