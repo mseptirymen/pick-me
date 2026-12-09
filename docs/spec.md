@@ -7,8 +7,9 @@ A menubar-resident color picker built with [Rune](https://github.com/anomalyco/r
 Pick a color, copy it in whatever format the moment needs, and sample colors straight off the
 screen — without a browser tab or a document window. The app lives in the tray/menu bar. The global
 shortcut (or a compositor key binding) goes straight to picking from the screen; the tray item opens
-the picker directly. The panel dismisses when it loses focus, Escape is pressed, or the scrim is
-clicked.
+the picker directly. The panel dismisses when Escape is pressed or the scrim is clicked. It does not
+close on a keyboard-focus loss: a Wayland compositor hands focus back to the previous window a moment
+after an OnDemand layer surface maps, which would otherwise close the picker right after a pick.
 
 ## Shell
 
@@ -31,8 +32,10 @@ system-wide and leave other apps unable to type.
   besides picking a pixel.
 
 While the panel has focus, typing a hex replaces the selected value. Escape closes it, and a click
-outside the card dismisses it. The panel requests keys again once it is live, because a freshly
-mapped layer surface can commit its first key policy before an explicit request lands.
+outside the card dismisses it. A focus change alone does not close it: the compositor may take keys
+back shortly after the panel maps, and the picker must stay visible. The panel requests keys again
+once it is live, because a freshly mapped layer surface can commit its first key policy before an
+explicit request lands.
 
 ## Single instance and triggers
 

@@ -70,7 +70,6 @@ pub struct Panel {
     pub notice: Option<String>,
     pub picking: bool,
     visible: bool,
-    shown_at: Option<Instant>,
     reassert_keys: bool,
     /// A launch command waiting for the overlay loop's first poll. Updates queued before the
     /// loop is live are dropped, so `--toggle` applies itself once the panel runs.
@@ -95,7 +94,6 @@ impl Default for Panel {
             notice: None,
             picking: false,
             visible: false,
-            shown_at: None,
             reassert_keys: false,
             pending: None,
             pending_show: false,
@@ -144,7 +142,6 @@ impl Panel {
             handle.request_keys();
         }
         self.visible = true;
-        self.shown_at = Some(Instant::now());
         self.pending_show = false;
         self.reassert_keys = true;
         self.notice = None;
@@ -316,20 +313,6 @@ pub fn poll(panel: &mut Panel, _time: f64, tx: &mut Tx) -> bool {
         return true;
     }
     false
-}
-
-/// An overlay takes focus when it shows and reports a blur when another surface takes it. Ignore
-/// the first moments of a blur so a compositor that reports a transient change can't close the
-/// panel before it settles.
-pub fn on_focus(panel: &mut Panel, focused: bool, _tx: &mut Tx) {
-    if focused {
-        panel.visible = true;
-        panel.shown_at = Some(Instant::now());
-    } else if panel.visible
-        && panel.shown_at.is_none_or(|at| at.elapsed() > Duration::from_millis(160))
-    {
-        panel.hide();
-    }
 }
 
 pub fn on_key(panel: &mut Panel, event: &KeyEvent, tx: &mut Tx) -> bool {

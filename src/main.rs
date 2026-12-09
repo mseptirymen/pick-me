@@ -172,7 +172,6 @@ fn run(command: Option<&'static str>) {
                 ..Default::default()
             })
             .on_key(picker::on_key)
-            .on_focus(picker::on_focus)
             .poll(picker::poll),
         Panel::with_startup(command),
     );
