@@ -59,6 +59,21 @@ Distribution is Linux-only, through GitHub releases. The tag push is the release
 the tag itself and uploads tarballs, `SHA256SUMS` and `install.sh` to the release. See
 `docs/RELEASING.md` for the whole cycle.
 
+## Settings
+
+Settings live in `$XDG_CONFIG_HOME/pick-me/settings.txt` (`theme`, `default_copy`,
+`launch_on_startup` as `key=value` lines; tolerant reader in `src/settings.rs`). The gear button
+(top right of the panel) opens the settings page inside the same card. Changes apply and save
+immediately; a failed save shows in the settings footer instead of failing silently, and a failed
+autostart write leaves the switch unchanged.
+
+Launch on startup is an XDG autostart entry (`$XDG_CONFIG_HOME/autostart/dev.mich.pick-me.desktop`
+with a bare `Exec`, so login lands in the tray). `main` refreshes it at startup when the setting is
+on, so it always points at the running binary. The default copy format governs the automatic copies
+(screen pick, the copy shortcut, tray and socket `copy`); the per-row Copy chips stay literal.
+
+Escape in the settings page returns to the picker; a second Escape closes the panel.
+
 ## Desktop entry
 
 `pick-me --install-desktop-entry` writes `$XDG_DATA_HOME/applications/dev.mich.pick-me.desktop` and

@@ -8,6 +8,7 @@ mod color;
 mod eyedropper;
 mod ipc;
 mod picker;
+mod settings;
 
 use rune::{
     App, AppSpec, Cx, DisplayTarget, El, KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions,
@@ -37,6 +38,10 @@ fn copied_scene(panel: &mut Panel) {
 
 fn error_scene(panel: &mut Panel) {
     panel.notice = Some("Screen capture unavailable — install grim, spectacle, or import.".into());
+}
+
+fn settings_scene(panel: &mut Panel) {
+    panel.show_settings = true;
 }
 
 fn is_headless(args: &[String]) -> bool {
@@ -144,13 +149,32 @@ fn preview() {
     let spec = AppSpec::<Panel> {
         poll: Some(picker::poll),
         on_key: Some(picker::on_key),
-        scenes: &[("default", noop), ("copied", copied_scene), ("error", error_scene)],
-        ..AppSpec::new("Pick Me", PANEL_SIZE, Panel::default, picker::view)
+        scenes: &[("default", noop), ("copied", copied_scene), ("error", error_scene), ("settings", settings_scene)],
+        ..AppSpec::new("Pick Me", PANEL_SIZE, Panel::loaded, picker::view)
     };
     rune::run(spec);
 }
 
 fn run(command: Option<&'static str>) {
+    // Load the saved settings once, here: the panel starts from them, and a launch-on-startup
+    // entry is refreshed so it points at the binary that is running now (an install location
+    // can change between logins).
+    let config_home = desktop::config_home();
+    let mut saved = settings::Settings::load(&config_home);
+    if desktop::autostart_enabled(&config_home) {
+        saved.launch_on_startup = true;
+    }
+    if saved.launch_on_startup {
+        match std::env::current_exe() {
+            Ok(exe) => {
+                if let Err(err) = desktop::set_autostart(&exe, &config_home, true) {
+                    eprintln!("pick-me: could not refresh the autostart entry: {err}");
+                }
+            }
+            Err(err) => eprintln!("pick-me: could not find the app executable: {err}"),
+        }
+    }
+
     let spec = AppSpec::<Shell> {
         ..AppSpec::new("Pick Me", (1.0, 1.0), Shell::default, shell_view)
     };
@@ -173,7 +197,7 @@ fn run(command: Option<&'static str>) {
             })
             .on_key(picker::on_key)
             .poll(picker::poll),
-        Panel::with_startup(command),
+        Panel::with_settings(saved, config_home, command),
     );
 
     let eyedropper = app.overlay(
@@ -213,7 +237,10 @@ fn run(command: Option<&'static str>) {
             TrayEvent::Menu(id) => match id.as_str() {
                 "open" => tray_panel.update(|panel, tx| panel.show(tx)),
                 "pick" => tray_panel.update(|panel, tx| panel.start_eyedropper(tx)),
-                "copy" => tray_panel.update(|panel, tx| panel.copy(CopyKind::Hex, tx)),
+                "copy" => tray_panel.update(|panel, tx| {
+                    let kind = panel.settings.default_copy;
+                    panel.copy(kind, tx);
+                }),
                 "quit" => tray_app.quit(),
                 _ => {}
             },
@@ -257,7 +284,7 @@ fn tray_menu() -> Vec<TrayItem> {
         TrayItem::action("open", "Open Pick Me"),
         TrayItem::action("pick", "Pick from Screen"),
         TrayItem::Separator,
-        TrayItem::action("copy", "Copy Current Hex"),
+        TrayItem::action("copy", "Copy Current Color"),
         TrayItem::Separator,
         TrayItem::action("quit", "Quit"),
     ]

@@ -6,8 +6,9 @@ anywhere on screen.
 
 - Saturation/value square, hue bar, and an editable hex field
 - Copy HEX, RGB, or HSL with one click
-- Screen eyedropper with a live magnifier loupe; a click copies the hex and opens the picker
-- Follows the system light/dark theme
+- Screen eyedropper with a live magnifier loupe; a click copies the color and opens the picker
+- A settings page (the gear button, top right): light, dark, or system appearance, the format
+  copied automatically after a pick, and launch on startup — saved as you change them
 - Single instance: later launches drive the running app over a Unix socket
 
 ## Install

@@ -1,6 +1,7 @@
 //! The picker panel: state, view and interactions. It runs as a native Rune overlay so it can
 //! anchor under the menu bar and take keys without a window of its own.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -14,8 +15,11 @@ use rune::{
 use crate::capture;
 use crate::color::{Hsv, Rgb};
 use crate::eyedropper::Eyedropper;
+use crate::settings::{Settings, ThemeMode};
 
 pub const PANEL_SIZE: (f32, f32) = (320.0, 448.0);
+/// The card's height with the settings page showing: the picker is taller than settings.
+const SETTINGS_HEIGHT: f32 = 300.0;
 const INNER_WIDTH: f32 = PANEL_SIZE.0 - 28.0;
 const SV_HEIGHT: f32 = 150.0;
 const SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌃⌥C" } else { "Ctrl+Alt+C" };
@@ -30,6 +34,18 @@ static EYEDROPPER_ICON: Icon = Icon {
     body: r#"<path d="M19.4 3.6a2.1 2.1 0 0 0-3 0l-2.1 2.1-1.5-1.5-1.5 1.5 1.5 1.5-7.6 7.6L4 19l1.1 1 4.2-1.2 7.6-7.6 1.5 1.5 1.5-1.5-1.5-1.5 2.1-2.1a2.1 2.1 0 0 0 0-3Z" fill="currentColor"/>"#,
 };
 
+static GEAR_ICON: Icon = Icon {
+    name: "settings-gear",
+    view: 24.0,
+    body: r#"<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0-.73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/>"#,
+};
+
+static BACK_ICON: Icon = Icon {
+    name: "settings-back",
+    view: 24.0,
+    body: r#"<path d="m15 18-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CopyKind {
     Hex,
@@ -38,11 +54,20 @@ pub enum CopyKind {
 }
 
 impl CopyKind {
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Self::Hex => "hex",
             Self::Rgb => "rgb",
             Self::Hsl => "hsl",
+        }
+    }
+
+    pub(crate) fn from_key(text: &str) -> Option<Self> {
+        match text.trim() {
+            "hex" => Some(Self::Hex),
+            "rgb" => Some(Self::Rgb),
+            "hsl" => Some(Self::Hsl),
+            _ => None,
         }
     }
 
@@ -71,6 +96,14 @@ pub struct Panel {
     copied_at: Option<Instant>,
     pub notice: Option<String>,
     pub picking: bool,
+    pub settings: Settings,
+    /// Whether the card shows the settings page instead of the picker.
+    pub show_settings: bool,
+    /// Why the last settings change could not be saved, shown in the settings footer.
+    pub settings_error: Option<String>,
+    /// The XDG config home settings and the autostart entry live under. Injected so tests
+    /// never touch the real config.
+    config_home: PathBuf,
     visible: bool,
     reassert_keys: bool,
     /// A launch command waiting for the overlay loop's first poll. Updates queued before the
@@ -98,6 +131,10 @@ impl Default for Panel {
             copied_at: None,
             notice: None,
             picking: false,
+            settings: Settings::default(),
+            show_settings: false,
+            settings_error: None,
+            config_home: crate::desktop::config_home(),
             visible: false,
             reassert_keys: false,
             pending: None,
@@ -112,8 +149,25 @@ impl Default for Panel {
 impl Panel {
     /// A panel that runs `command` (`open`, `pick` or `toggle`) on its first poll. A launch
     /// command cannot be queued as an update: the overlay loop is not live yet and drops it.
+    #[cfg(test)]
     pub fn with_startup(command: Option<&'static str>) -> Self {
         Self { pending: command, ..Self::default() }
+    }
+
+    /// A panel with saved settings loaded from `config_home`.
+    pub fn with_settings(settings: Settings, config_home: PathBuf, command: Option<&'static str>) -> Self {
+        Self { settings, config_home, pending: command, ..Self::default() }
+    }
+
+    /// A panel with the settings saved on this machine. An autostart entry left behind by
+    /// hand counts as enabled even if the settings file says otherwise.
+    pub fn loaded() -> Self {
+        let config_home = crate::desktop::config_home();
+        let mut settings = Settings::load(&config_home);
+        if crate::desktop::autostart_enabled(&config_home) {
+            settings.launch_on_startup = true;
+        }
+        Self::with_settings(settings, config_home, None)
     }
 }
 
@@ -164,6 +218,7 @@ impl Panel {
         self.pending_show = false;
         self.reassert_keys = true;
         self.notice = None;
+        self.show_settings = false;
         let end = self.hex.text.len();
         self.hex.set_selection(0, end);
         tx.focus_when_shown("hex", false);
@@ -191,13 +246,14 @@ impl Panel {
         }
     }
 
-    /// Return from the eyedropper with its result (or `None` on cancel). A real pick copies its
-    /// hex before the picker opens; a cancel leaves the clipboard alone.
+    /// Return from the eyedropper with its result (or `None` on cancel). A real pick copies
+    /// the default format before the picker opens; a cancel leaves the clipboard alone.
     pub fn restore_pick(&mut self, color: Option<Rgb>, tx: &mut Tx) {
         self.picking = false;
         if let Some(color) = color {
             self.set_color(color);
-            self.copy(CopyKind::Hex, tx);
+            let kind = self.settings.default_copy;
+            self.copy(kind, tx);
         }
         if self.handle.is_some() {
             // Map the panel after the pick's click has finished, not in the middle of its press.
@@ -314,6 +370,45 @@ impl Panel {
         }
     }
 
+    /// Apply a theme mode and save it. A failed save keeps the change in memory and is
+    /// surfaced in the settings footer.
+    pub fn set_theme(&mut self, theme: ThemeMode) {
+        self.settings.theme = theme;
+        self.persist();
+    }
+
+    /// Apply the default copy format and save it.
+    pub fn set_default_copy(&mut self, kind: CopyKind) {
+        self.settings.default_copy = kind;
+        self.persist();
+    }
+
+    /// Turn launch-on-startup on or off. The autostart entry is written first, so a failure
+    /// leaves the switch where it was instead of claiming a start that will not happen.
+    pub fn set_launch_on_startup(&mut self, enabled: bool) {
+        let exe = match std::env::current_exe() {
+            Ok(exe) => exe,
+            Err(err) => {
+                self.settings_error = Some(format!("Could not find the app executable: {err}"));
+                return;
+            }
+        };
+        match crate::desktop::set_autostart(&exe, &self.config_home, enabled) {
+            Ok(()) => {
+                self.settings.launch_on_startup = enabled;
+                self.persist();
+            }
+            Err(err) => self.settings_error = Some(format!("Could not update the autostart entry: {err}")),
+        }
+    }
+
+    fn persist(&mut self) {
+        self.settings_error = match self.settings.save(&self.config_home) {
+            Ok(_) => None,
+            Err(err) => Some(format!("Could not save settings: {err}")),
+        };
+    }
+
     pub fn copy(&mut self, kind: CopyKind, tx: &mut Tx) {
         tx.copy(kind.value(self.rgb()));
         self.copied = Some(kind);
@@ -367,7 +462,9 @@ pub fn poll(panel: &mut Panel, _time: f64, tx: &mut Tx) -> bool {
 pub fn on_key(panel: &mut Panel, event: &KeyEvent, tx: &mut Tx) -> bool {
     match event.key {
         Key::Escape => {
-            if panel.picking {
+            if panel.show_settings {
+                panel.show_settings = false;
+            } else if panel.picking {
                 panel.cancel_pick();
             } else {
                 panel.hide();
@@ -375,7 +472,8 @@ pub fn on_key(panel: &mut Panel, event: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         Key::Command('c') if !tx.text_focused() => {
-            panel.copy(CopyKind::Hex, tx);
+            let kind = panel.settings.default_copy;
+            panel.copy(kind, tx);
             true
         }
         _ => false,
@@ -423,8 +521,147 @@ fn value_row(panel: &Panel, kind: CopyKind, value: String, theme: tok::Theme) ->
         .child(copy_chip(panel, kind, theme))
 }
 
+#[derive(Clone, Copy)]
+enum SegmentAction {
+    Theme(ThemeMode),
+    DefaultCopy(CopyKind),
+}
+
+/// One option in a segmented control: the selected option wears the accent, like a copied chip.
+fn segment(
+    theme: tok::Theme,
+    dark: bool,
+    label: &'static str,
+    key: &'static str,
+    selected: bool,
+    action: SegmentAction,
+) -> El {
+    row()
+        .key(key)
+        .role("radio")
+        .checked(selected)
+        .label(label)
+        .focusable(true)
+        .grow(1.0)
+        .h_full()
+        .center()
+        .radius(6.0)
+        .fill(if selected { tok::accent(0, dark) } else { Color::TRANSPARENT })
+        .hover(if selected { Color::TRANSPARENT } else { theme.hover })
+        .on_press_tx(move |panel: &mut Panel, _tx| match action {
+            SegmentAction::Theme(mode) => panel.set_theme(mode),
+            SegmentAction::DefaultCopy(kind) => panel.set_default_copy(kind),
+        })
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(if selected { Color::WHITE } else { theme.text_secondary }),
+        )
+}
+
+fn segmented(theme: tok::Theme, segments: Vec<El>) -> El {
+    let mut control = row()
+        .role("radiogroup")
+        .h(30.0)
+        .w_full()
+        .px(3.0)
+        .py(3.0)
+        .gap(3.0)
+        .radius(8.0)
+        .fill(theme.bg)
+        .border(1.0, theme.card_border);
+    for segment in segments {
+        control = control.child(segment);
+    }
+    control
+}
+
+/// The launch-on-startup switch: a sliding knob on an accent track when on.
+fn startup_switch(panel: &Panel, theme: tok::Theme, dark: bool) -> El {
+    let on = panel.settings.launch_on_startup;
+    el()
+        .key("launch-on-startup")
+        .role("switch")
+        .checked(on)
+        .label("Launch on startup")
+        .focusable(true)
+        .size(44.0, 24.0)
+        .radius(12.0)
+        .fill(if on { tok::accent(0, dark) } else { theme.control_off })
+        .on_press_tx(|panel: &mut Panel, _tx| {
+            let next = !panel.settings.launch_on_startup;
+            panel.set_launch_on_startup(next);
+        })
+        .child(
+            el()
+                .absolute(if on { 22.0 } else { 2.0 }, 2.0)
+                .size(20.0, 20.0)
+                .radius(10.0)
+                .fill(Color::WHITE)
+                .shadow(0.0, 1.0, Color::BLACK.alpha(0.25)),
+        )
+}
+
+fn section_label(label: &str, theme: tok::Theme) -> El {
+    text(label.to_owned()).font(type_::SECTION).color(theme.text_secondary)
+}
+
+/// The settings page body. Every control applies and saves immediately.
+fn settings_body(panel: &Panel, theme: tok::Theme, dark: bool) -> El {
+    let settings = panel.settings;
+    let footer = match &panel.settings_error {
+        Some(error) => text(error.clone()).font(type_::LABEL).color(danger()).wrap(),
+        None => text(format!("Pick Me {}", env!("CARGO_PKG_VERSION")))
+            .font(type_::LABEL)
+            .color(theme.text_secondary.alpha(0.8)),
+    };
+    col()
+        .gap(12.0)
+        .child(section_label("Appearance", theme))
+        .child(segmented(
+            theme,
+            vec![
+                segment(theme, dark, ThemeMode::System.label(), "theme-system", settings.theme == ThemeMode::System, SegmentAction::Theme(ThemeMode::System)),
+                segment(theme, dark, ThemeMode::Light.label(), "theme-light", settings.theme == ThemeMode::Light, SegmentAction::Theme(ThemeMode::Light)),
+                segment(theme, dark, ThemeMode::Dark.label(), "theme-dark", settings.theme == ThemeMode::Dark, SegmentAction::Theme(ThemeMode::Dark)),
+            ],
+        ))
+        .child(
+            row()
+                .center_y()
+                .child(
+                    col()
+                        .gap(2.0)
+                        .child(text("Launch on startup").font(type_::BODY).color(theme.text))
+                        .child(
+                            text("Start Pick Me when you log in")
+                                .font(type_::LABEL)
+                                .color(theme.text_secondary),
+                        ),
+                )
+                .child(spacer())
+                .child(startup_switch(panel, theme, dark)),
+        )
+        .child(section_label("Default copy format", theme))
+        .child(segmented(
+            theme,
+            vec![
+                segment(theme, dark, CopyKind::Hex.label(), "copy-hex", settings.default_copy == CopyKind::Hex, SegmentAction::DefaultCopy(CopyKind::Hex)),
+                segment(theme, dark, CopyKind::Rgb.label(), "copy-rgb", settings.default_copy == CopyKind::Rgb, SegmentAction::DefaultCopy(CopyKind::Rgb)),
+                segment(theme, dark, CopyKind::Hsl.label(), "copy-hsl", settings.default_copy == CopyKind::Hsl, SegmentAction::DefaultCopy(CopyKind::Hsl)),
+            ],
+        ))
+        .child(
+            text("Copied after a screen pick and with the copy shortcut.")
+                .font(type_::LABEL)
+                .color(theme.text_secondary)
+                .wrap(),
+        )
+        .child(footer)
+}
+
 pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
-    let dark = cx.system_dark();
+    let dark = panel.settings.theme.is_dark(cx.system_dark());
     let theme = tok::theme(dark);
     let rgb = panel.rgb();
 
@@ -441,6 +678,39 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
                 .border(1.0, Color::WHITE.alpha(0.25)),
         )
         .child(text(rgb.hex()).key("hex-label").font(type_::MONO_CAPTION).color(theme.text))
+        .child(spacer())
+        .child(
+            row()
+                .key("settings-button")
+                .role("button")
+                .label("Open settings")
+                .focusable(true)
+                .size(26.0, 26.0)
+                .center()
+                .radius(7.0)
+                .hover(theme.hover)
+                .on_press_tx(|panel: &mut Panel, _tx| panel.show_settings = true)
+                .child(icon(&GEAR_ICON, 16.0).color(theme.text_secondary)),
+        );
+
+    let settings_header = row()
+        .h(26.0)
+        .gap(9.0)
+        .center_y()
+        .child(
+            row()
+                .key("settings-back")
+                .role("button")
+                .label("Back to the picker")
+                .focusable(true)
+                .size(26.0, 26.0)
+                .center()
+                .radius(7.0)
+                .hover(theme.hover)
+                .on_press_tx(|panel: &mut Panel, _tx| panel.show_settings = false)
+                .child(icon(&BACK_ICON, 16.0).color(theme.text_secondary)),
+        )
+        .child(text("Settings").font(type_::TITLE).color(theme.text))
         .child(spacer());
 
     let sv_cursor = el()
@@ -562,10 +832,26 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
             .color(theme.text_secondary.alpha(0.8)),
     };
 
+    let picker_body = col()
+        .gap(12.0)
+        .child(sv)
+        .child(hue)
+        .child(hex_row)
+        .child(rgb_row)
+        .child(hsl_row)
+        .child(pick)
+        .child(hint);
+
+    let (header, body, card_height) = if panel.show_settings {
+        (settings_header, settings_body(panel, theme, dark), SETTINGS_HEIGHT)
+    } else {
+        (header, picker_body, PANEL_SIZE.1)
+    };
+
     let card = col()
         .key("panel")
         .w(PANEL_SIZE.0)
-        .h(PANEL_SIZE.1)
+        .h(card_height)
         .padding(14.0)
         .gap(12.0)
         .fill(theme.card)
@@ -574,13 +860,7 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
         .clip_rounded(14.0)
         .shadow(10.0, 36.0, Color::BLACK.alpha(0.45))
         .child(header)
-        .child(sv)
-        .child(hue)
-        .child(hex_row)
-        .child(rgb_row)
-        .child(hsl_row)
-        .child(pick)
-        .child(hint)
+        .child(body)
         .on_background_press_tx(|_: &mut Panel, _| {});
 
     // The overlay is display-sized: the card floats at the top centre and the transparent rest
@@ -823,6 +1103,152 @@ mod tests {
         runtime.key(escape());
         runtime.frame(0.0);
         assert!(!runtime.state.visible, "Escape in the hex field closes the panel");
+    }
+
+    fn temp_config_home(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!("pick-me-panel-{tag}-{}-{nanos}", std::process::id()))
+    }
+
+    fn panel_with_config_home(tag: &str) -> Panel {
+        let mut panel = state();
+        panel.config_home = temp_config_home(tag);
+        panel
+    }
+
+    fn click(runtime: &mut Runtime<Panel>, key: &str) {
+        let [x, y, w, h] = rect(runtime, key);
+        runtime.pointer_down(x + w * 0.5, y + h * 0.5);
+        runtime.pointer_up(x + w * 0.5, y + h * 0.5);
+        runtime.frame(0.0);
+    }
+
+    #[test]
+    fn the_gear_button_opens_the_settings_page() {
+        let mut runtime = Runtime::new(state(), view, PANEL_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        click(&mut runtime, "settings-button");
+        assert!(runtime.state.show_settings, "the gear opens settings");
+        rect(&runtime, "theme-light");
+        rect(&runtime, "launch-on-startup");
+        rect(&runtime, "copy-hsl");
+    }
+
+    #[test]
+    fn the_back_button_returns_to_the_picker() {
+        let mut panel = state();
+        panel.show_settings = true;
+        let mut runtime = Runtime::new(panel, view, PANEL_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        click(&mut runtime, "settings-back");
+        assert!(!runtime.state.show_settings, "back leaves settings");
+        rect(&runtime, "sv");
+    }
+
+    #[test]
+    fn choosing_a_theme_applies_and_persists_it() {
+        let config_home = temp_config_home("theme");
+        let mut panel = state();
+        panel.config_home = config_home.clone();
+        panel.show_settings = true;
+        let mut runtime = Runtime::new(panel, view, PANEL_SIZE, Env::new(false, 2.0));
+        runtime.frame(0.0);
+        click(&mut runtime, "theme-dark");
+        assert_eq!(runtime.state.settings.theme, crate::settings::ThemeMode::Dark);
+        assert_eq!(
+            crate::settings::Settings::load(&config_home).theme,
+            crate::settings::ThemeMode::Dark,
+            "the choice is saved"
+        );
+        assert!(runtime.state.settings.theme.is_dark(false), "dark applies on a light system");
+        let _ = std::fs::remove_dir_all(&config_home);
+    }
+
+    #[test]
+    fn choosing_a_default_copy_format_governs_the_pick_copy() {
+        let config_home = temp_config_home("copy-format");
+        let mut panel = state();
+        panel.config_home = config_home.clone();
+        panel.show_settings = true;
+        let mut runtime = Runtime::new(panel, view, PANEL_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        click(&mut runtime, "copy-hsl");
+        assert_eq!(runtime.state.settings.default_copy, CopyKind::Hsl);
+        runtime.update(|panel, tx| panel.restore_pick(Some(Rgb::new(255, 0, 0)), tx));
+        runtime.frame(0.0);
+        assert_eq!(runtime.copy_request.as_deref(), Some("0°, 100%, 50%"));
+        assert_eq!(crate::settings::Settings::load(&config_home).default_copy, CopyKind::Hsl);
+        let _ = std::fs::remove_dir_all(&config_home);
+    }
+
+    #[test]
+    fn the_copy_shortcut_copies_the_default_format() {
+        let mut panel = panel_with_config_home("shortcut-copy");
+        let config_home = panel.config_home.clone();
+        panel.set_default_copy(CopyKind::Rgb);
+        panel.set_color(Rgb::new(255, 0, 0));
+        let mut runtime = Runtime::new(panel, view, PANEL_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        let mut handled = false;
+        runtime.update(|panel, tx| {
+            handled = on_key(panel, &KeyEvent { key: Key::Command('c'), mods: rune::Mods::default() }, tx);
+        });
+        assert!(handled, "the copy shortcut is consumed");
+        assert_eq!(runtime.copy_request.as_deref(), Some("255, 0, 0"));
+        let _ = std::fs::remove_dir_all(&config_home);
+    }
+
+    #[test]
+    fn the_launch_switch_writes_and_removes_the_autostart_entry() {
+        let config_home = temp_config_home("launch");
+        let mut panel = state();
+        panel.config_home = config_home.clone();
+        panel.show_settings = true;
+        let mut runtime = Runtime::new(panel, view, PANEL_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        click(&mut runtime, "launch-on-startup");
+        assert!(runtime.state.settings.launch_on_startup, "the switch turns on");
+        assert!(crate::desktop::autostart_enabled(&config_home), "the autostart entry exists");
+        click(&mut runtime, "launch-on-startup");
+        assert!(!runtime.state.settings.launch_on_startup, "the switch turns off");
+        assert!(!crate::desktop::autostart_enabled(&config_home), "the autostart entry is removed");
+        let _ = std::fs::remove_dir_all(&config_home);
+    }
+
+    #[test]
+    fn a_failed_save_still_applies_the_theme_and_surfaces_the_error() {
+        // Point the config home at a regular file so saving cannot create the directory.
+        let dir = temp_config_home("blocked");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, "not a directory").expect("write blocker");
+        let mut panel = state();
+        panel.config_home = blocker;
+        panel.set_theme(crate::settings::ThemeMode::Dark);
+        assert_eq!(panel.settings.theme, crate::settings::ThemeMode::Dark, "the theme applies in memory");
+        assert!(panel.settings_error.is_some(), "the failure is surfaced: {:?}", panel.settings_error);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn escape_in_settings_returns_to_the_picker_before_closing() {
+        let mut panel = state();
+        panel.visible = true;
+        panel.show_settings = true;
+        let (_app, mut runtime) = runtime_with_overlays(panel);
+        runtime.frame(0.0);
+        runtime.update(|panel, tx| {
+            on_key(panel, &escape(), tx);
+        });
+        assert!(runtime.state.visible, "the first Escape stays in the picker");
+        assert!(!runtime.state.show_settings, "the first Escape leaves settings");
+        runtime.update(|panel, tx| {
+            on_key(panel, &escape(), tx);
+        });
+        assert!(!runtime.state.visible, "the second Escape closes the panel");
     }
 
     #[test]
