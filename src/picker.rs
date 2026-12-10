@@ -19,7 +19,7 @@ use crate::settings::{Settings, ThemeMode};
 
 pub const PANEL_SIZE: (f32, f32) = (320.0, 448.0);
 /// The card's height with the settings page showing: the picker is taller than settings.
-const SETTINGS_HEIGHT: f32 = 300.0;
+const SETTINGS_HEIGHT: f32 = 332.0;
 const INNER_WIDTH: f32 = PANEL_SIZE.0 - 28.0;
 const SV_HEIGHT: f32 = 150.0;
 const SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌃⌥C" } else { "Ctrl+Alt+C" };
@@ -44,6 +44,24 @@ static BACK_ICON: Icon = Icon {
     name: "settings-back",
     view: 24.0,
     body: r#"<path d="m15 18-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+static APPEARANCE_ICON: Icon = Icon {
+    name: "settings-appearance",
+    view: 24.0,
+    body: r#"<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>"#,
+};
+
+static POWER_ICON: Icon = Icon {
+    name: "settings-power",
+    view: 24.0,
+    body: r#"<path d="M12 2v10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
+};
+
+static COPY_ICON: Icon = Icon {
+    name: "settings-copy",
+    view: 24.0,
+    body: r#"<rect x="9" y="9" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -559,7 +577,7 @@ fn segment(
         )
 }
 
-fn segmented(theme: tok::Theme, segments: Vec<El>) -> El {
+fn segmented(theme: tok::Theme, track: Color, segments: Vec<El>) -> El {
     let mut control = row()
         .role("radiogroup")
         .h(30.0)
@@ -568,7 +586,7 @@ fn segmented(theme: tok::Theme, segments: Vec<El>) -> El {
         .py(3.0)
         .gap(3.0)
         .radius(8.0)
-        .fill(theme.bg)
+        .fill(track)
         .border(1.0, theme.card_border);
     for segment in segments {
         control = control.child(segment);
@@ -585,8 +603,8 @@ fn startup_switch(panel: &Panel, theme: tok::Theme, dark: bool) -> El {
         .checked(on)
         .label("Launch on startup")
         .focusable(true)
-        .size(44.0, 24.0)
-        .radius(12.0)
+        .size(40.0, 22.0)
+        .radius(11.0)
         .fill(if on { tok::accent(0, dark) } else { theme.control_off })
         .on_press_tx(|panel: &mut Panel, _tx| {
             let next = !panel.settings.launch_on_startup;
@@ -594,19 +612,35 @@ fn startup_switch(panel: &Panel, theme: tok::Theme, dark: bool) -> El {
         })
         .child(
             el()
-                .absolute(if on { 22.0 } else { 2.0 }, 2.0)
-                .size(20.0, 20.0)
-                .radius(10.0)
+                .absolute(if on { 20.0 } else { 2.0 }, 2.0)
+                .size(18.0, 18.0)
+                .radius(9.0)
                 .fill(Color::WHITE)
                 .shadow(0.0, 1.0, Color::BLACK.alpha(0.25)),
         )
 }
 
-fn section_label(label: &str, theme: tok::Theme) -> El {
-    text(label.to_owned()).font(type_::SECTION).color(theme.text_secondary)
+/// A settings row's leading block: a muted icon beside the title and its description.
+fn setting_row(glyph: &'static Icon, title: &str, desc: &str, theme: tok::Theme) -> El {
+    row()
+        .gap(10.0)
+        .center_y()
+        .child(icon(glyph, 15.0).color(theme.text_secondary))
+        .child(
+            col()
+                .gap(1.0)
+                .child(text(title.to_owned()).font(type_::BODY).color(theme.text))
+                .child(text(desc.to_owned()).font(type_::LABEL).color(theme.text_secondary)),
+        )
 }
 
-/// The settings page body. Every control applies and saves immediately.
+/// A hairline between grouped rows, inset to the rows' padding.
+fn hairline(theme: tok::Theme) -> El {
+    row().px(12.0).child(el().h(1.0).grow(1.0).fill(theme.separator))
+}
+
+/// The settings page body: one grouped card of icon-led rows, in the manner of a settings
+/// pane. Every control applies and saves immediately.
 fn settings_body(panel: &Panel, theme: tok::Theme, dark: bool) -> El {
     let settings = panel.settings;
     let footer = match &panel.settings_error {
@@ -615,49 +649,66 @@ fn settings_body(panel: &Panel, theme: tok::Theme, dark: bool) -> El {
             .font(type_::LABEL)
             .color(theme.text_secondary.alpha(0.8)),
     };
-    col()
-        .gap(12.0)
-        .child(section_label("Appearance", theme))
-        .child(segmented(
-            theme,
-            vec![
-                segment(theme, dark, ThemeMode::System.label(), "theme-system", settings.theme == ThemeMode::System, SegmentAction::Theme(ThemeMode::System)),
-                segment(theme, dark, ThemeMode::Light.label(), "theme-light", settings.theme == ThemeMode::Light, SegmentAction::Theme(ThemeMode::Light)),
-                segment(theme, dark, ThemeMode::Dark.label(), "theme-dark", settings.theme == ThemeMode::Dark, SegmentAction::Theme(ThemeMode::Dark)),
-            ],
-        ))
+    let group = col()
+        .w_full()
+        .fill(theme.bg)
+        .border(1.0, theme.card_border)
+        .radius(10.0)
+        .clip_rounded(10.0)
+        .child(
+            col()
+                .px(12.0)
+                .pt(12.0)
+                .pb(8.0)
+                .child(setting_row(&APPEARANCE_ICON, "Appearance", "Light, dark, or your system", theme)),
+        )
         .child(
             row()
+                .px(12.0)
+                .pb(12.0)
+                .child(segmented(
+                    theme,
+                    theme.card,
+                    vec![
+                        segment(theme, dark, ThemeMode::System.label(), "theme-system", settings.theme == ThemeMode::System, SegmentAction::Theme(ThemeMode::System)),
+                        segment(theme, dark, ThemeMode::Light.label(), "theme-light", settings.theme == ThemeMode::Light, SegmentAction::Theme(ThemeMode::Light)),
+                        segment(theme, dark, ThemeMode::Dark.label(), "theme-dark", settings.theme == ThemeMode::Dark, SegmentAction::Theme(ThemeMode::Dark)),
+                    ],
+                )),
+        )
+        .child(hairline(theme))
+        .child(
+            row()
+                .px(12.0)
+                .py(12.0)
                 .center_y()
-                .child(
-                    col()
-                        .gap(2.0)
-                        .child(text("Launch on startup").font(type_::BODY).color(theme.text))
-                        .child(
-                            text("Start Pick Me when you log in")
-                                .font(type_::LABEL)
-                                .color(theme.text_secondary),
-                        ),
-                )
+                .child(setting_row(&POWER_ICON, "Launch on startup", "Start Pick Me when you log in", theme))
                 .child(spacer())
                 .child(startup_switch(panel, theme, dark)),
         )
-        .child(section_label("Default copy format", theme))
-        .child(segmented(
-            theme,
-            vec![
-                segment(theme, dark, CopyKind::Hex.label(), "copy-hex", settings.default_copy == CopyKind::Hex, SegmentAction::DefaultCopy(CopyKind::Hex)),
-                segment(theme, dark, CopyKind::Rgb.label(), "copy-rgb", settings.default_copy == CopyKind::Rgb, SegmentAction::DefaultCopy(CopyKind::Rgb)),
-                segment(theme, dark, CopyKind::Hsl.label(), "copy-hsl", settings.default_copy == CopyKind::Hsl, SegmentAction::DefaultCopy(CopyKind::Hsl)),
-            ],
-        ))
+        .child(hairline(theme))
         .child(
-            text("Copied after a screen pick and with the copy shortcut.")
-                .font(type_::LABEL)
-                .color(theme.text_secondary)
-                .wrap(),
+            col()
+                .px(12.0)
+                .pt(12.0)
+                .pb(8.0)
+                .child(setting_row(&COPY_ICON, "Default copy format", "For a pick or the copy shortcut", theme)),
         )
-        .child(footer)
+        .child(
+            row()
+                .px(12.0)
+                .pb(12.0)
+                .child(segmented(
+                    theme,
+                    theme.card,
+                    vec![
+                        segment(theme, dark, CopyKind::Hex.label(), "copy-hex", settings.default_copy == CopyKind::Hex, SegmentAction::DefaultCopy(CopyKind::Hex)),
+                        segment(theme, dark, CopyKind::Rgb.label(), "copy-rgb", settings.default_copy == CopyKind::Rgb, SegmentAction::DefaultCopy(CopyKind::Rgb)),
+                        segment(theme, dark, CopyKind::Hsl.label(), "copy-hsl", settings.default_copy == CopyKind::Hsl, SegmentAction::DefaultCopy(CopyKind::Hsl)),
+                    ],
+                )),
+        );
+    col().gap(12.0).child(group).child(footer)
 }
 
 pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
