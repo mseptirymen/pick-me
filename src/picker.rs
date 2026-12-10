@@ -227,16 +227,24 @@ impl Panel {
         let generation = self.pick_counter.fetch_add(1, Ordering::SeqCst) + 1;
         self.picking = true;
         self.notice = None;
+        let was_visible = self.visible;
         self.hide();
         // Freeze the screen only once the compositor has processed the hide, so the panel is
         // not in the capture. `after_hidden` waits for exactly that (a sync roundtrip on
-        // Wayland, at once when already hidden) instead of a guessed delay.
+        // Wayland, at once when already hidden). When the panel was up, the worker also
+        // pauses briefly first: processing the destroy is not the same as having presented
+        // a frame without the panel, and a screencopy taken in between can still freeze
+        // the last presented frame, panel included.
         let panel_handle = handle.clone();
         handle.after_hidden(move |panel, _| {
             if !panel.pick_is_current(generation) {
                 return;
             }
-            std::thread::spawn(move || match capture::capture(&target) {
+            std::thread::spawn(move || {
+                if was_visible {
+                    std::thread::sleep(Duration::from_millis(240));
+                }
+                match capture::capture(&target) {
                 Ok(capture) => {
                     panel_handle.update(move |panel, _| {
                         if !panel.pick_is_current(generation) {
@@ -258,6 +266,7 @@ impl Panel {
                             panel.show_notice(message, tx);
                         }
                     });
+                }
                 }
             });
         });

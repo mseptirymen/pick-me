@@ -77,7 +77,9 @@ the app runs.
 
 The global shortcut starts a screen pick directly, as does **Pick from screen** or
 `pick-me --pick`. The panel hides, and once the compositor has processed the hide a worker
-captures the primary display and decodes it to RGBA. The eyedropper overlay then shows the
+captures the primary display and decodes it to RGBA; when the pick starts from the open panel
+the worker pauses briefly first, so a post-hide frame has presented and the panel is not frozen
+into the screenshot. The eyedropper overlay then shows the
 frozen frame. A pick cancelled while its capture is still running drops that capture instead
 of showing it late.
 
