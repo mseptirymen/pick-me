@@ -181,7 +181,7 @@ pub fn view(eyedropper: &Eyedropper, cx: &mut Cx<Eyedropper>) -> El {
         image_height as f32 * ZOOM,
     ];
     let loupe = el()
-        .absolute(loupe_x, loupe_y)
+        .absolute(2.0, 2.0)
         .size(LOUPE, LOUPE)
         .clip_rounded(9.0)
         .pixels_wrap(pixels, crop_rect, PixelsWrap::Extend)
@@ -195,6 +195,16 @@ pub fn view(eyedropper: &Eyedropper, cx: &mut Cx<Eyedropper>) -> El {
                 .border(1.0, Color::WHITE)
                 .shadow(0.0, 2.0, Color::BLACK.alpha(0.8)),
         );
+
+    // A dark outer ring around the loupe's white inner border: one of the two edges always
+    // contrasts with the background, light or dark, so the preview box stays distinct.
+    let loupe_frame = el()
+        .key("loupe")
+        .absolute(loupe_x - 2.0, loupe_y - 2.0)
+        .size(LOUPE + 4.0, LOUPE + 4.0)
+        .radius(11.0)
+        .border(2.0, Color::BLACK.alpha(0.55))
+        .child(loupe);
 
     let chip_x = (x + 20.0).min(width - 120.0).max(8.0);
     let chip_y = (y - 46.0).max(8.0);
@@ -262,7 +272,7 @@ pub fn view(eyedropper: &Eyedropper, cx: &mut Cx<Eyedropper>) -> El {
                 .border(1.0, Color::WHITE.alpha(0.95))
                 .shadow(0.0, 4.0, Color::BLACK.alpha(0.5)),
         )
-        .child(loupe)
+        .child(loupe_frame)
         .child(chip)
         .child(hint)
 }
@@ -291,6 +301,17 @@ mod tests {
         eyedropper.rgba = Arc::new(rgba);
         eyedropper.image = (n, n);
         eyedropper
+    }
+
+    #[test]
+    fn the_loupe_preview_is_framed_by_an_outer_ring() {
+        let mut runtime =
+            Runtime::new(preview_state(), view, (1000.0, 700.0), Env::new(true, 1.0));
+        runtime.frame(0.0);
+        let rect = runtime.presented("loupe").expect("the framed loupe is drawn").0;
+        // The cursor rests at the window centre (500, 350), so the 120px loupe sits at
+        // (524, 374) and its 2px outer frame extends 2px beyond it on every side.
+        assert_eq!(rect, [522.0, 372.0, LOUPE + 4.0, LOUPE + 4.0]);
     }
 
     fn escape_event() -> KeyEvent {
