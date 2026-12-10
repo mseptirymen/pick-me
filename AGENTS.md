@@ -32,9 +32,9 @@ timeout 10 ./target/debug/pick-me --open
 The app also has a single-instance socket: `pick-me --toggle`, `--open`, `--pick` drive the
 running instance instead of starting another copy.
 
-On Wayland the global shortcut needs the desktop entry in `packaging/` installed under
-`~/.local/share/applications`; without it the portal declines the shortcut. The Homebrew formula
-installs it, a source build needs it copied by hand.
+On Wayland the global shortcut needs the desktop entry installed under
+`~/.local/share/applications`; without it the portal declines the shortcut. The installer writes
+it (via `--install-desktop-entry`); a source build needs to run that command too.
 
 On Hyprland 0.57+ the portal registers the action but ignores the preferred chord. Bind it in the
 Lua config, or bind `--toggle`:
@@ -54,24 +54,18 @@ panel with that color, and a second press cancels a pick in progress. `--toggle`
 
 ## Releases
 
-A tag alone publishes nothing. The formula carries the `sha256` of the tag tarball, and that
-tarball only exists once the tag is pushed, so a tag-triggered job could never verify its own
-checksum. The release event is a push to `main` that touches
-`packaging/homebrew/pick-me.rb`: it checks the tag, the checksum and the tarball's `Cargo.toml`,
-then copies the formula into the tap. Do not move that trigger back onto tags.
-
-Linux binaries come from `.github/workflows/binaries.yml`, which runs on the tag itself and uploads
-tarballs, `SHA256SUMS` and `install.sh` to the release. It never touches the tap.
+Distribution is Linux-only, through GitHub releases. The tag push is the release event: bump
+`Cargo.toml`, wait for CI on `main` to pass, then tag. `.github/workflows/binaries.yml` runs on
+the tag itself and uploads tarballs, `SHA256SUMS` and `install.sh` to the release. See
+`docs/RELEASING.md` for the whole cycle.
 
 ## Desktop entry
 
 `pick-me --install-desktop-entry` writes `$XDG_DATA_HOME/applications/dev.mich.pick-me.desktop` and
 the icon, with `Exec` pointing at the binary that ran it; `--remove-desktop-entry` undoes it. The app
-owns this because a package manager cannot: on Linux the Homebrew prefix is not in `XDG_DATA_DIRS`, so
-a desktop file inside a keg is invisible to the launcher and the GlobalShortcuts portal. Never make a
-formula or an installer the only writer of that file.
-
-See `docs/superpowers/specs/2026-12-01-homebrew-packaging-design.md`.
+owns this because a package manager cannot: a desktop file installed into a package prefix outside
+`XDG_DATA_DIRS` is invisible to the launcher and the GlobalShortcuts portal. Never make a package
+or an installer the only writer of that file.
 
 Every `uses:` in `.github/workflows` is pinned to a full commit SHA with the version in a trailing
 comment. Bump one deliberately, resolving the tag to its commit, and keep the comment accurate.

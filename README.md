@@ -26,13 +26,6 @@ curl -fsSLO https://raw.githubusercontent.com/mseptirymen/pick-me/main/install.s
 sh install.sh
 ```
 
-macOS needs a build, so it goes through Homebrew:
-
-```sh
-brew trust mseptirymen/tap
-brew install mseptirymen/tap/pick-me
-```
-
 Press **Ctrl+Alt+C** (**⌃⌥C** — Control+Option+C — on macOS) to pick from the screen: click any
 pixel, its hex goes to the clipboard, and the picker opens with that color. The tray icon opens the
 picker directly.

@@ -30,7 +30,7 @@ if [ "${1:-}" = "--uninstall" ]; then
 fi
 
 [ "$(uname -s)" = Linux ] ||
-  fail "this installer is for Linux; on macOS use: brew install mseptirymen/tap/pick-me"
+  fail "this installer is for Linux"
 
 case "$(uname -m)" in
   x86_64 | amd64) target=x86_64-unknown-linux-gnu ;;

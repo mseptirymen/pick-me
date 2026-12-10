@@ -79,7 +79,7 @@ fn startup(args: &[String]) -> Startup {
     }
 }
 
-/// The line `--version` prints. `brew test` matches the version inside it.
+/// The line `--version` prints.
 fn version_line() -> String {
     format!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
 }
