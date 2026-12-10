@@ -2,6 +2,7 @@
 //! hex readout. A click commits the pixel, Escape cancels.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rune::tok::type_;
 use rune::{
@@ -24,6 +25,9 @@ pub struct Eyedropper {
     reassert_keys: bool,
     panel: Option<OverlayHandle<Panel>>,
     handle: Option<OverlayHandle<Eyedropper>>,
+    /// The panel's pick counter, shared at attach time. `None` only for an unwired preview,
+    /// which has no pick to cancel and accepts any capture.
+    pick_counter: Option<Arc<AtomicU64>>,
     /// The last committed pick, kept for tests and debugging.
     pub last_pick: Option<Rgb>,
 }
@@ -43,6 +47,7 @@ impl Eyedropper {
             reassert_keys: false,
             panel: None,
             handle: None,
+            pick_counter: None,
             last_pick: None,
         }
     }
@@ -51,7 +56,18 @@ impl Eyedropper {
         self.handle = Some(handle);
     }
 
-    pub fn begin(&mut self, capture: Capture, tx: &mut Tx) {
+    pub fn share_pick_counter(&mut self, counter: Arc<AtomicU64>) {
+        self.pick_counter = Some(counter);
+    }
+
+    /// Show `capture` for the pick numbered `generation`. Returns `false` without showing
+    /// anything when that pick was cancelled while the capture was running.
+    pub fn begin(&mut self, capture: Capture, generation: u64, tx: &mut Tx) -> bool {
+        if let Some(counter) = &self.pick_counter
+            && counter.load(Ordering::SeqCst) != generation
+        {
+            return false;
+        }
         self.pixels = Some(capture.pixels);
         self.rgba = capture.rgba;
         self.image = (capture.width, capture.height);
@@ -62,6 +78,7 @@ impl Eyedropper {
         }
         self.reassert_keys = true;
         tx.wake_after(std::time::Duration::from_millis(150));
+        true
     }
 
     fn sample(&self, x: f32, y: f32, width: f32, height: f32) -> Option<Rgb> {
@@ -283,6 +300,39 @@ mod tests {
         runtime.frame(0.0);
         assert_eq!(runtime.state.last_pick, None);
         assert!(runtime.state.pixels.is_none(), "the capture is released");
+    }
+
+    fn one_pixel_capture() -> Capture {
+        let pixels = Pixels::new();
+        pixels.set(1, 1, vec![255, 0, 0, 255]);
+        Capture { pixels, rgba: Arc::new(vec![255, 0, 0, 255]), width: 1, height: 1 }
+    }
+
+    #[test]
+    fn begin_rejects_a_capture_from_a_stale_generation() {
+        use std::sync::atomic::AtomicU64;
+
+        let mut eyedropper = Eyedropper::preview();
+        eyedropper.share_pick_counter(Arc::new(AtomicU64::new(7)));
+        let mut runtime = Runtime::new(eyedropper, view, (100.0, 100.0), Env::new(true, 1.0));
+        runtime.update(|eye, tx| {
+            eye.begin(one_pixel_capture(), 6, tx);
+        });
+        assert!(runtime.state.pixels.is_none(), "a cancelled pick's capture is dropped");
+        runtime.update(|eye, tx| {
+            eye.begin(one_pixel_capture(), 7, tx);
+        });
+        assert!(runtime.state.pixels.is_some(), "the current pick's capture is shown");
+    }
+
+    #[test]
+    fn begin_without_a_shared_counter_still_shows() {
+        let mut runtime =
+            Runtime::new(Eyedropper::preview(), view, (100.0, 100.0), Env::new(true, 1.0));
+        runtime.update(|eye, tx| {
+            eye.begin(one_pixel_capture(), 99, tx);
+        });
+        assert!(runtime.state.pixels.is_some(), "an unwired preview accepts its capture");
     }
 
     fn image() -> Vec<u8> {

@@ -1,6 +1,8 @@
 //! The picker panel: state, view and interactions. It runs as a native Rune overlay so it can
 //! anchor under the menu bar and take keys without a window of its own.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use rune::tok::{self, type_};
@@ -80,6 +82,9 @@ pub struct Panel {
     pending_show: bool,
     handle: Option<OverlayHandle<Panel>>,
     eyedropper: Option<OverlayHandle<Eyedropper>>,
+    /// Identifies the pick in flight. Shared with the eyedropper so a capture that finishes
+    /// after the pick was cancelled is recognised as stale and dropped instead of shown.
+    pick_counter: Arc<AtomicU64>,
 }
 
 impl Default for Panel {
@@ -99,6 +104,7 @@ impl Default for Panel {
             pending_show: false,
             handle: None,
             eyedropper: None,
+            pick_counter: Arc::new(AtomicU64::new(0)),
         }
     }
 }
@@ -127,11 +133,24 @@ impl Panel {
     }
 
     pub fn attach_eyedropper(&mut self, overlay: OverlayHandle<Eyedropper>) {
+        let counter = self.pick_counter.clone();
+        overlay.update(move |eyedropper, _| eyedropper.share_pick_counter(counter));
         self.eyedropper = Some(overlay);
+    }
+
+    /// Whether `generation` is still the pick in flight: started, not yet cancelled or shown
+    /// over. Capture workers check this before showing anything.
+    pub fn pick_is_current(&self, generation: u64) -> bool {
+        self.picking && self.pick_counter.load(Ordering::SeqCst) == generation
+    }
+
+    fn invalidate_pick(&mut self) {
+        self.pick_counter.fetch_add(1, Ordering::SeqCst);
     }
 
     pub fn show(&mut self, tx: &mut Tx) {
         if self.picking {
+            self.invalidate_pick();
             if let Some(overlay) = &self.eyedropper {
                 overlay.hide();
             }
@@ -197,31 +216,50 @@ impl Panel {
             return;
         }
         let Some(handle) = self.handle.clone() else { return };
-        let Some(overlay) = self.eyedropper.clone() else {
+        if self.eyedropper.is_none() {
             self.show_notice("Screen picking is unavailable.".into(), tx);
             return;
-        };
+        }
         let Some(target) = capture::Target::primary() else {
             self.show_notice(capture::CaptureError::NoDisplay.message(), tx);
             return;
         };
+        let generation = self.pick_counter.fetch_add(1, Ordering::SeqCst) + 1;
         self.picking = true;
         self.notice = None;
         self.hide();
-        std::thread::spawn(move || {
-            // Let the compositor take the panel off the screen before freezing it.
-            std::thread::sleep(Duration::from_millis(240));
-            match capture::capture(&target) {
-                Ok(capture) => overlay.update(move |eyedropper, tx| eyedropper.begin(capture, tx)),
+        // Freeze the screen only once the compositor has processed the hide, so the panel is
+        // not in the capture. `after_hidden` waits for exactly that (a sync roundtrip on
+        // Wayland, at once when already hidden) instead of a guessed delay.
+        let panel_handle = handle.clone();
+        handle.after_hidden(move |panel, _| {
+            if !panel.pick_is_current(generation) {
+                return;
+            }
+            std::thread::spawn(move || match capture::capture(&target) {
+                Ok(capture) => {
+                    panel_handle.update(move |panel, _| {
+                        if !panel.pick_is_current(generation) {
+                            return;
+                        }
+                        if let Some(overlay) = panel.eyedropper.clone() {
+                            overlay.update(move |eyedropper, tx| {
+                                eyedropper.begin(capture, generation, tx);
+                            });
+                        }
+                    });
+                }
                 Err(err) => {
                     eprintln!("pick-me: {err}");
                     let message = err.message();
-                    handle.update(move |panel, tx| {
-                        panel.picking = false;
-                        panel.show_notice(message, tx);
+                    panel_handle.update(move |panel, tx| {
+                        if panel.pick_is_current(generation) {
+                            panel.picking = false;
+                            panel.show_notice(message, tx);
+                        }
                     });
                 }
-            }
+            });
         });
     }
 
@@ -232,6 +270,7 @@ impl Panel {
     }
 
     pub fn cancel_pick(&mut self) {
+        self.invalidate_pick();
         if let Some(overlay) = &self.eyedropper {
             overlay.hide();
         }
@@ -553,6 +592,8 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::Ordering;
+
     use rune::{App, AppSpec, Env, OverlaySpec, Runtime};
 
     fn state() -> Panel {
@@ -678,6 +719,29 @@ mod tests {
         // notice proves the shortcut went to the eyedropper rather than opening the picker.
         assert_eq!(runtime.state.notice.as_deref(), Some("No display to capture."));
         assert!(runtime.state.visible, "a failed pick surfaces the picker with the reason");
+    }
+
+    #[test]
+    fn a_pick_is_current_only_while_picking_at_its_generation() {
+        let mut panel = state();
+        panel.picking = true;
+        panel.pick_counter.store(3, Ordering::SeqCst);
+        assert!(panel.pick_is_current(3));
+        assert!(!panel.pick_is_current(2), "a stale generation is not current");
+        panel.picking = false;
+        assert!(!panel.pick_is_current(3), "a finished pick is not current");
+    }
+
+    #[test]
+    fn cancelling_a_pick_invalidates_its_generation() {
+        let mut panel = state();
+        panel.picking = true;
+        panel.pick_counter.store(41, Ordering::SeqCst);
+        let (_app, mut runtime) = runtime_with_overlays(panel);
+        runtime.update(|panel, tx| panel.toggle(tx));
+        assert!(!runtime.state.picking, "a second press cancels the pick");
+        assert_eq!(runtime.state.pick_counter.load(Ordering::SeqCst), 42);
+        assert!(!runtime.state.pick_is_current(41), "the cancelled pick stays cancelled");
     }
 
     #[test]
