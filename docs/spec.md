@@ -28,8 +28,9 @@ system-wide and leave other apps unable to type.
 
 - Panel: `KeyPolicy::OnDemand`. It requests keys when shown and releases them when hidden; the
   compositor can take them back when another surface is focused.
-- Eyedropper: `KeyPolicy::None`. It never takes keys; the visible **Cancel** button is the way out
-  besides picking a pixel.
+- Eyedropper: `KeyPolicy::OnDemand`, like the panel. It requests keys while picking so Escape
+  aborts the pick and closes the picker entirely; the visible **Cancel** button instead returns
+  to the panel. Keys are released as soon as the pick ends, by click, button, or Escape.
 
 While the panel has focus, typing a hex replaces the selected value. Escape closes it, and a click
 outside the card dismisses it. A focus change alone does not close it: the compositor may take keys
@@ -83,9 +84,9 @@ of showing it late.
 - Pointer moves drive a crosshair, a magnifier loupe (a cropped `pixels_wrap`) and a live hex chip.
 - A click samples the RGBA buffer, copies the picked HEX to the clipboard, hides the overlay and
   opens the panel with that color.
-- Pressing the shortcut again cancels a pick in progress. The **Cancel** button returns to the panel
-  without changing the color or touching the clipboard. The overlay never takes the keyboard, so
-  there is no Escape path there by design.
+- Pressing the shortcut again cancels a pick in progress, and so does Escape — both close the
+  picker entirely, with the panel staying hidden. The **Cancel** button returns to the panel
+  without changing the color or touching the clipboard.
 - A capture that cannot start or fails reopens the panel with a short inline notice; the real error
   goes to stderr.
 

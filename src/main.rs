@@ -182,7 +182,7 @@ fn run(command: Option<&'static str>) {
                 placement: Some(OverlayPlacement::FullScreen),
                 display: DisplayTarget::Primary,
                 input: OverlayInput::All,
-                keys: KeyPolicy::None,
+                keys: KeyPolicy::OnDemand,
                 prewarm: true,
                 exclude_from_capture: true,
                 ..Default::default()

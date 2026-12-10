@@ -272,6 +272,7 @@ impl Panel {
     pub fn cancel_pick(&mut self) {
         self.invalidate_pick();
         if let Some(overlay) = &self.eyedropper {
+            overlay.release_keys();
             overlay.hide();
         }
         self.picking = false;
@@ -600,6 +601,10 @@ mod tests {
         Panel::default()
     }
 
+    fn escape() -> KeyEvent {
+        KeyEvent { key: Key::Escape, mods: rune::Mods::default() }
+    }
+
     fn rect(runtime: &Runtime<Panel>, key: &str) -> [f32; 4] {
         runtime.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).0
     }
@@ -768,6 +773,48 @@ mod tests {
         });
         runtime.frame(0.0);
         assert!(runtime.state.visible, "the picker opens after the click");
+    }
+
+    #[test]
+    fn escape_closes_the_visible_panel() {
+        let mut panel = state();
+        panel.visible = true;
+        let (_app, mut runtime) = runtime_with_overlays(panel);
+        runtime.frame(0.0);
+        let mut handled = false;
+        runtime.update(|panel, tx| {
+            handled = on_key(panel, &escape(), tx);
+        });
+        assert!(handled, "Escape is consumed");
+        assert!(!runtime.state.visible, "Escape closes the panel");
+    }
+
+    #[test]
+    fn escape_while_picking_cancels_and_stays_closed() {
+        let mut panel = state();
+        panel.picking = true;
+        let (_app, mut runtime) = runtime_with_overlays(panel);
+        runtime.frame(0.0);
+        let mut handled = false;
+        runtime.update(|panel, tx| {
+            handled = on_key(panel, &escape(), tx);
+        });
+        assert!(handled, "Escape is consumed");
+        assert!(!runtime.state.picking, "Escape cancels the pick");
+        assert!(!runtime.state.visible, "cancelling a pick does not open the panel");
+    }
+
+    #[test]
+    fn escape_in_the_hex_field_closes_the_panel() {
+        let mut panel = state();
+        panel.visible = true;
+        let (_app, mut runtime) = runtime_with_overlays(panel);
+        runtime.frame(0.0);
+        runtime.update(|panel, _| panel.hex.focused = true);
+        runtime.frame(0.0);
+        runtime.key(escape());
+        runtime.frame(0.0);
+        assert!(!runtime.state.visible, "Escape in the hex field closes the panel");
     }
 
     #[test]

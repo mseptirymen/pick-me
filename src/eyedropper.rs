@@ -1,5 +1,5 @@
 //! The full-screen picking overlay: a frozen screenshot, a crosshair, a magnifier and a live
-//! hex readout. A click commits the pixel, Escape cancels.
+//! hex readout. A click commits the pixel; Escape aborts the pick and closes the picker.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -86,14 +86,28 @@ impl Eyedropper {
     }
 
     fn finish(&mut self, color: Option<Rgb>) {
+        self.teardown(color);
+        if let Some(panel) = &self.panel {
+            let panel = panel.clone();
+            panel.update(move |panel, tx| panel.restore_pick(color, tx));
+        }
+    }
+
+    /// Quit picking without returning to the panel: Escape closes the picker entirely, so the
+    /// panel stays hidden instead of reopening through `restore_pick`.
+    pub fn abort(&mut self) {
+        self.teardown(None);
+        if let Some(panel) = &self.panel {
+            let panel = panel.clone();
+            panel.update(move |panel, _| panel.cancel_pick());
+        }
+    }
+
+    fn teardown(&mut self, color: Option<Rgb>) {
         self.last_pick = color;
         if let Some(handle) = &self.handle {
             handle.release_keys();
             handle.hide();
-        }
-        if let Some(panel) = &self.panel {
-            let panel = panel.clone();
-            panel.update(move |panel, tx| panel.restore_pick(color, tx));
         }
         self.pixels = None;
         self.rgba = Arc::new(Vec::new());
@@ -117,7 +131,7 @@ fn sample_rgba(rgba: &[u8], image_width: u32, image_height: u32, x: f32, y: f32,
 pub fn on_key(eyedropper: &mut Eyedropper, event: &KeyEvent, _tx: &mut Tx) -> bool {
     match event.key {
         Key::Escape => {
-            eyedropper.finish(None);
+            eyedropper.abort();
             true
         }
         _ => false,
@@ -277,6 +291,35 @@ mod tests {
         eyedropper.rgba = Arc::new(rgba);
         eyedropper.image = (n, n);
         eyedropper
+    }
+
+    fn escape_event() -> KeyEvent {
+        KeyEvent { key: Key::Escape, mods: rune::Mods::default() }
+    }
+
+    #[test]
+    fn aborting_drops_the_capture_without_a_pick() {
+        let mut runtime =
+            Runtime::new(preview_state(), view, (1000.0, 700.0), Env::new(true, 1.0));
+        runtime.frame(0.0);
+        runtime.update(|eye, _| eye.abort());
+        assert!(runtime.state.pixels.is_none(), "abort drops the capture");
+        assert_eq!(runtime.state.last_pick, None, "abort picks nothing");
+        assert_eq!(runtime.state.image, (0, 0), "abort releases the capture geometry");
+    }
+
+    #[test]
+    fn escape_aborts_the_pick() {
+        let mut runtime =
+            Runtime::new(preview_state(), view, (1000.0, 700.0), Env::new(true, 1.0));
+        runtime.frame(0.0);
+        let mut handled = false;
+        runtime.update(|eye, tx| {
+            handled = on_key(eye, &escape_event(), tx);
+        });
+        assert!(handled, "Escape is consumed");
+        assert!(runtime.state.pixels.is_none(), "Escape drops the capture");
+        assert_eq!(runtime.state.last_pick, None, "Escape picks nothing");
     }
 
     #[test]

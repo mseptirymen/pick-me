@@ -4,9 +4,10 @@
 
 Do not use `KeyPolicy::Exclusive` for either overlay. On Wayland it holds Enter, Escape and every
 other key system-wide until the overlay releases them, and a hidden or stuck overlay leaves other
-applications unable to type. The picker panel uses `KeyPolicy::OnDemand` (keys only while focused)
-and the eyedropper uses `KeyPolicy::None` (a visible Cancel button, no keys). `Panel::hide` and
-`Eyedropper::finish` both release keys.
+applications unable to type. Both overlays use `KeyPolicy::OnDemand` (keys only while focused):
+the panel so Escape closes it, and the eyedropper so Escape aborts a pick and closes everything
+(the visible Cancel button returns to the panel instead). `Panel::hide`, `Panel::cancel_pick` and
+`Eyedropper::finish`/`abort` all release keys.
 
 ## Build and check
 
