@@ -432,8 +432,7 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
                 .border(1.0, Color::WHITE.alpha(0.25)),
         )
         .child(text(rgb.hex()).key("hex-label").font(type_::MONO_CAPTION).color(theme.text))
-        .child(spacer())
-        .child(text("COLOR").font(type_::LABEL).color(theme.text_secondary));
+        .child(spacer());
 
     let sv_cursor = el()
         .absolute(panel.hsv.s * INNER_WIDTH - 7.0, (1.0 - panel.hsv.v) * SV_HEIGHT - 7.0)
@@ -549,7 +548,7 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
 
     let hint = match &panel.notice {
         Some(notice) => text(notice.clone()).font(type_::LABEL).color(danger()).truncate(),
-        None => text(format!("{SHORTCUT_LABEL} opens · Esc closes"))
+        None => text(format!("{SHORTCUT_LABEL} opens"))
             .font(type_::LABEL)
             .color(theme.text_secondary.alpha(0.8)),
     };
