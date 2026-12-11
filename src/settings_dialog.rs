@@ -1,5 +1,6 @@
-//! The settings dialog: a separate overlay shown over a dimmed backdrop while the picker is
-//! hidden. The panel stays the source of truth for the settings — every choice here is
+//! The settings dialog: a separate overlay floating over a transparent backdrop while the
+//! picker is hidden, like a window over the undimmed desktop. The panel stays the source
+//! of truth for the settings — every choice here is
 //! forwarded to it (which persists it and pushes the result back) — so cancelling out of the
 //! dialog never loses a change, and the tray and the pick copy always see the same values.
 
@@ -367,8 +368,10 @@ fn settings_group<S: 'static>(
 
 fn swallow<S: 'static>(_: &mut S, _: &mut Tx) {}
 
-/// The dialog over its dimmed backdrop: a centered card clipped to the window. Generic over
-/// the host state so the headless preview can render the same dialog from the panel.
+/// The dialog over its transparent backdrop: a centered card clipped to the window. No
+/// dimming — the desktop stays bright around the card, and a click outside it still
+/// closes. Generic over the host state so the headless preview can render the same
+/// dialog from the panel.
 pub(crate) fn root<S: 'static>(
     cx: &mut Cx<S>,
     theme: tok::Theme,
@@ -451,7 +454,6 @@ pub(crate) fn root<S: 'static>(
         .key("settings-scrim")
         .w_full()
         .h_full()
-        .fill(Color::BLACK.alpha(0.45))
         .on_background_press_tx(move |state: &mut S, tx| close(state, tx))
         .child(card.absolute(x, y))
 }
@@ -580,6 +582,18 @@ mod tests {
         runtime.frame(0.0);
         click(&mut runtime, "settings-done");
         assert!(runtime.state.done, "Done closes the dialog");
+    }
+
+    #[test]
+    fn a_click_on_the_backdrop_closes_the_dialog() {
+        // A window larger than the card, as live: the card centres at (200, 100).
+        let mut runtime =
+            Runtime::new(SettingsDialog::preview(), view, (800.0, 600.0), Env::new(true, 2.0));
+        runtime.frame(0.0);
+        runtime.pointer_down(10.0, 10.0);
+        runtime.pointer_up(10.0, 10.0);
+        runtime.frame(0.0);
+        assert!(runtime.state.done, "a press outside the card closes the dialog");
     }
 
     #[test]

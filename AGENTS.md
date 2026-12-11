@@ -64,7 +64,7 @@ the tag itself and uploads tarballs, `SHA256SUMS` and `install.sh` to the releas
 Settings live in `$XDG_CONFIG_HOME/pick-me/settings.txt` (`theme`, `default_copy`,
 `launch_on_startup` as `key=value` lines; tolerant reader in `src/settings.rs`). The gear button
 (top right of the panel) hides the picker and opens the settings dialog, a separate centred overlay
-over a dimmed backdrop (`src/settings_dialog.rs`). The panel stays the source of truth: choices are
+over a transparent backdrop — no dimming, like a floating window (`src/settings_dialog.rs`). The panel stays the source of truth: choices are
 forwarded to it, it persists them, and pushes each result back as the dialog's snapshot. Changes
 apply and save immediately; a failed save shows in the dialog footer instead of failing silently,
 and a failed autostart write leaves the switch unchanged.
