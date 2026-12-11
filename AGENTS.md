@@ -63,16 +63,19 @@ the tag itself and uploads tarballs, `SHA256SUMS` and `install.sh` to the releas
 
 Settings live in `$XDG_CONFIG_HOME/pick-me/settings.txt` (`theme`, `default_copy`,
 `launch_on_startup` as `key=value` lines; tolerant reader in `src/settings.rs`). The gear button
-(top right of the panel) opens the settings page inside the same card. Changes apply and save
-immediately; a failed save shows in the settings footer instead of failing silently, and a failed
-autostart write leaves the switch unchanged.
+(top right of the panel) hides the picker and opens the settings dialog, a separate centred overlay
+over a dimmed backdrop (`src/settings_dialog.rs`). The panel stays the source of truth: choices are
+forwarded to it, it persists them, and pushes each result back as the dialog's snapshot. Changes
+apply and save immediately; a failed save shows in the dialog footer instead of failing silently,
+and a failed autostart write leaves the switch unchanged.
 
 Launch on startup is an XDG autostart entry (`$XDG_CONFIG_HOME/autostart/dev.mich.pick-me.desktop`
 with a bare `Exec`, so login lands in the tray). `main` refreshes it at startup when the setting is
 on, so it always points at the running binary. The default copy format governs the automatic copies
 (screen pick, the copy shortcut, tray and socket `copy`); the per-row Copy chips stay literal.
 
-Escape in the settings page returns to the picker; a second Escape closes the panel.
+Closing the dialog (×, Done, backdrop or Escape) returns to the picker. The headless preview has no
+second overlay, so its `settings` scene renders the same dialog from the panel instead.
 
 ## Desktop entry
 

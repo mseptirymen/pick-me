@@ -9,6 +9,7 @@ mod eyedropper;
 mod ipc;
 mod picker;
 mod settings;
+mod settings_dialog;
 
 use rune::{
     App, AppSpec, Cx, DisplayTarget, El, KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions,
@@ -18,6 +19,7 @@ use rune::{
 use crate::color::{Hsv, Rgb};
 use crate::eyedropper::Eyedropper;
 use crate::picker::{CopyKind, PANEL_SIZE, Panel};
+use crate::settings_dialog::SettingsDialog;
 
 /// The windowless host app: it owns the tray and the global shortcut, and the two overlays do
 /// the visible work.
@@ -222,6 +224,26 @@ fn run(command: Option<&'static str>) {
     eyedropper.update(move |state, _| state.set_handle(eyedropper_state.clone()));
     let eyedropper_for_panel = eyedropper.clone();
     panel_overlay.update(move |panel, _| panel.attach_eyedropper(eyedropper_for_panel.clone()));
+
+    let settings_dialog = app.overlay(
+        OverlaySpec::new("settings-dialog", settings_dialog::DIALOG_SIZE, settings_dialog::view)
+            .options(OverlayOptions {
+                placement: Some(OverlayPlacement::FullScreen),
+                display: DisplayTarget::UnderPointer,
+                input: OverlayInput::All,
+                keys: KeyPolicy::OnDemand,
+                prewarm: true,
+                exclude_from_capture: true,
+                ..Default::default()
+            })
+            .on_key(settings_dialog::on_key)
+            .poll(settings_dialog::poll),
+        SettingsDialog::new(panel_overlay.clone()),
+    );
+    let settings_dialog_state = settings_dialog.clone();
+    settings_dialog.update(move |state, _| state.set_handle(settings_dialog_state.clone()));
+    let settings_dialog_for_panel = settings_dialog.clone();
+    panel_overlay.update(move |panel, _| panel.attach_settings_overlay(settings_dialog_for_panel.clone()));
 
     let shell_panel = panel_overlay.clone();
     app.handle().update(move |shell, _| shell.panel = Some(shell_panel.clone()));
