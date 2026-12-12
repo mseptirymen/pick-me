@@ -597,10 +597,15 @@ fn sidebar<S: 'static>(theme: tok::Theme, host: Host<S>, page: Page) -> El {
         .child(nav_item("nav-shortcuts", "Shortcuts", &KEYBOARD_ICON, page == Page::Shortcuts, theme, host, Page::Shortcuts))
         .child(spacer())
         .child(
-            text(format!("v{}", env!("CARGO_PKG_VERSION")))
-                .key("version-label")
-                .font(type_::LABEL)
-                .color(theme.text_secondary.alpha(0.8)),
+            col()
+                .gap(2.0)
+                .child(text("Pick Me").key("app-name").font(type_::BODY).color(theme.text))
+                .child(
+                    text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                        .key("version-label")
+                        .font(type_::LABEL)
+                        .color(theme.text_secondary.alpha(0.8)),
+                ),
         )
 }
 
@@ -904,8 +909,10 @@ mod tests {
         let mut runtime = Runtime::new(shell, view, DIALOG_SIZE, Env::new(true, 2.0));
         runtime.frame(0.0);
         let nav = rect(&runtime, "nav-general");
+        let name = rect(&runtime, "app-name");
         let version = rect(&runtime, "version-label");
-        assert!(version[1] > nav[1] + nav[3], "the version sits below the navigation");
+        assert!(name[1] > nav[1] + nav[3], "the app name sits below the navigation");
+        assert!(version[1] > name[1] + name[3], "the version sits under the app name");
         assert!(version[1] + version[3] < DIALOG_SIZE.1, "the version is inside the window");
         runtime.update(|shell, tx| shell_segment_action(shell, tx, SegmentAction::Theme(ThemeMode::Dark)));
         runtime.frame(0.0);
