@@ -252,9 +252,11 @@ fn run(command: Option<&'static str>) {
         .accessory()
         .keep_running()
         .float_on_open()
-        .on_close(settings_dialog::on_close)
-        .global_shortcut_named("ctrl+alt+c", "open-picker", "Pick a color from the screen", open_shortcut);
+        .on_close(settings_dialog::on_close);
     app.handle().set_color_scheme(saved.theme.color_scheme());
+    // The app owns the shortcut: the controller binds it while the app runs and releases it
+    // when the process ends.
+    shortcut::start(app.handle(), saved.shortcut.clone());
 
     let panel_overlay = app.overlay(
         OverlaySpec::new("panel", PANEL_SIZE, picker::view)

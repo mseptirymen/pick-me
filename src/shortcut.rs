@@ -5,6 +5,13 @@ use std::sync::mpsc;
 
 use rune::Shortcut;
 
+use crate::Shell;
+
+pub(crate) mod global;
+
+/// What the shortcut does, shown in the desktop's own settings where it lists the action.
+pub(crate) const DESCRIPTION: &str = "Pick a color from the screen";
+
 /// The compositor's view of a chord: an XKB keysym plus the protocol's modifier bits
 /// (shift 1, ctrl 2, alt 4, super 8).
 pub(crate) fn keysym(chord: &Shortcut) -> Option<(u32, u32)> {
@@ -72,6 +79,18 @@ impl Link {
     pub(crate) fn set(&self, chord: Option<Shortcut>) {
         let _ = self.tx.send(Command::Set(chord));
     }
+}
+
+/// Start the controller on its own thread and hand the window its link.
+pub(crate) fn start(app: rune::AppHandle<Shell>, chord: Option<Shortcut>) {
+    let (tx, rx) = mpsc::channel();
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let link = Link { tx, backend: Backend::Rune };
+        let shown = chord.clone();
+        handle.update(move |shell, _| shell.attach_shortcuts(link, shown));
+        global::run(handle, chord, rx);
+    });
 }
 
 /// A link whose commands go nowhere, for tests and the headless preview.
