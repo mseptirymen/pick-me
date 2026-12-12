@@ -257,12 +257,13 @@ fn startup_switch<S: 'static>(kit: &Kit, on: bool, toggle: fn(&mut S, &mut Tx)) 
 /// A settings row's leading block: a muted icon beside the title and, in the narrow
 /// layout only, its description.
 fn setting_row(glyph: &'static Icon, title: &str, desc: Option<&str>, theme: tok::Theme) -> El {
+    let key = format!("row-{}", title.to_lowercase().replace(' ', "-"));
     let label = match desc {
         Some(desc) => col()
             .gap(1.0)
-            .child(text(title.to_owned()).font(type_::BODY).color(theme.text))
+            .child(text(title.to_owned()).key(key).font(type_::BODY).color(theme.text))
             .child(text(desc.to_owned()).font(type_::LABEL).color(theme.text_secondary)),
-        None => text(title.to_owned()).font(type_::BODY).color(theme.text),
+        None => text(title.to_owned()).key(key).font(type_::BODY).color(theme.text),
     };
     row()
         .gap(10.0)
@@ -389,7 +390,7 @@ fn copy_dropdown<S: 'static>(
 /// A wide-layout row: icon and label at the left, the control docked at the right.
 fn wide_row(glyph: &'static Icon, title: &str, theme: tok::Theme, control: El) -> El {
     row()
-        .py(13.0)
+        .h(50.0)
         .center_y()
         .child(setting_row(glyph, title, None, theme))
         .child(spacer())
@@ -964,6 +965,28 @@ mod tests {
         let [x2, ..] = rect(&runtime, "thumb");
         assert!((x2 - (x0 + 10.0)).abs() < 0.5, "the knob lands at the track's far end: {x0} -> {x2}");
         let _ = std::fs::remove_dir_all(&config_home);
+    }
+
+    #[test]
+    fn switching_pages_lands_the_rows_in_the_same_place_without_animating() {
+        let mut runtime = shell_runtime();
+        runtime.frame(0.0);
+        let appearance = rect(&runtime, "row-appearance");
+        click(&mut runtime, "nav-shortcuts");
+        runtime.frame(0.016);
+        let early = rect(&runtime, "row-color-picker");
+        for _ in 0..30 {
+            runtime.frame(0.016);
+        }
+        let settled = rect(&runtime, "row-color-picker");
+        assert_eq!(early[1], settled[1], "a page switch does not animate the row");
+        let centre = |r: [f32; 4]| r[1] + r[3] / 2.0;
+        assert!(
+            (centre(early) - centre(appearance)).abs() < 0.5,
+            "the row label sits on the same line on both pages: {:?} vs {:?}",
+            centre(early),
+            centre(appearance)
+        );
     }
 
     #[test]

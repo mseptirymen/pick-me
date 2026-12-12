@@ -144,8 +144,11 @@ fn is_headless(args: &[String]) -> bool {
     })
 }
 
-pub(crate) fn shell_page(shell: &mut Shell, _tx: &mut Tx, page: settings_dialog::Page) {
+pub(crate) fn shell_page(shell: &mut Shell, tx: &mut Tx, page: settings_dialog::Page) {
     shell.page = page;
+    // A page switch is navigation, not a layout change to watch: land it in one frame.
+    tx.instant();
+    // A page switch is navigation, not a layout change to watch: land it in one frame.
 }
 
 pub(crate) fn shell_record_shortcut(shell: &mut Shell, chord: Option<&rune::Shortcut>, _tx: &mut Tx) -> Result<(), rune::ShortcutError> {
