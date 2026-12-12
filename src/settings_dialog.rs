@@ -13,7 +13,7 @@ use crate::picker::{CopyKind, apply_launch_on_startup, persist_settings};
 use crate::settings::{Settings, ThemeMode};
 
 /// The settings window's size: a sidebar plus the General pane.
-pub const DIALOG_SIZE: (f32, f32) = (648.0, 332.0);
+pub const DIALOG_SIZE: (f32, f32) = (648.0, 284.0);
 
 const SIDEBAR_WIDTH: f32 = 184.0;
 /// Below this window width the sidebar gives way to the single-pane card.
@@ -186,17 +186,12 @@ fn segment<S: 'static>(
 }
 
 fn segmented(theme: tok::Theme, track: Color, fill: bool, segments: Vec<El>) -> El {
-    let mut control = row()
-        .role("radiogroup")
-        .h(30.0)
-        .px(3.0)
-        .py(3.0)
-        .gap(3.0)
-        .radius(8.0)
-        .fill(track)
-        .border(1.0, theme.card_border);
+    // Wide rows dock the control bare — no track of its own inside the group card, just
+    // the selected pill. The narrow full-width form keeps the track so it reads as one
+    // control stretched under its label.
+    let mut control = row().role("radiogroup").h(30.0).py(3.0).gap(3.0).radius(8.0);
     if fill {
-        control = control.w_full();
+        control = control.w_full().px(3.0).fill(track).border(1.0, theme.card_border);
     }
     for segment in segments {
         control = control.child(segment);
@@ -378,44 +373,25 @@ fn dialog_header<S: 'static>(theme: tok::Theme, title: &str, close: fn(&mut S, &
         )
 }
 
-/// The window footer: any save error at the left, Done at the right. The narrow layout
-/// shows the version there instead; the wide one carries it in the sidebar.
-fn dialog_footer<S: 'static>(
-    theme: tok::Theme,
-    dark: bool,
-    settings_error: &Option<String>,
-    show_version: bool,
-    close: fn(&mut S, &mut Tx),
-) -> El {
-    let left = match settings_error {
-        Some(error) => text(error.clone())
-            .font(type_::LABEL)
-            .color(rune::oklch(0.68, 0.2, 25.0))
-            .wrap()
-            .grow(1.0),
-        None if show_version => text(format!("Pick Me {}", env!("CARGO_PKG_VERSION")))
-            .font(type_::LABEL)
-            .color(theme.text_secondary.alpha(0.8))
-            .grow(1.0),
-        None => el().grow(1.0),
-    };
-    row()
-        .center_y()
-        .child(left)
-        .child(
-            row()
-                .key("settings-done")
-                .role("button")
-                .label("Done")
-                .focusable(true)
-                .h(32.0)
-                .px(16.0)
-                .center()
-                .radius(8.0)
-                .fill(tok::accent(0, dark))
-                .on_press_tx(move |state: &mut S, tx| close(state, tx))
-                .child(text("Done").font(type_::LABEL).color(Color::WHITE)),
-        )
+/// The window footer: a save error at the left when there is one (and, in the narrow
+/// layout, the version). Closing is the header's × or Escape — no Done button.
+fn dialog_footer(theme: tok::Theme, settings_error: &Option<String>, show_version: bool) -> El {
+    match settings_error {
+        Some(error) => row().child(
+            text(error.clone())
+                .font(type_::LABEL)
+                .color(rune::oklch(0.68, 0.2, 25.0))
+                .wrap()
+                .grow(1.0),
+        ),
+        None if show_version => row().child(
+            text(format!("Pick Me {}", env!("CARGO_PKG_VERSION")))
+                .font(type_::LABEL)
+                .color(theme.text_secondary.alpha(0.8))
+                .grow(1.0),
+        ),
+        None => el(),
+    }
 }
 
 /// The navigation sidebar: the General page (the only one for now), with the app version
@@ -475,7 +451,7 @@ fn two_pane<S: 'static>(
                 .child(dialog_header(theme, "General", close))
                 .child(el().h(1.0).w_full().fill(theme.separator))
                 .child(settings_group(theme, dark, settings, apply, toggle, true))
-                .child(dialog_footer(theme, dark, settings_error, false, close)),
+                .child(dialog_footer(theme, settings_error, false)),
         )
         .on_background_press_tx(swallow::<S>)
 }
@@ -494,7 +470,7 @@ fn centered<S: 'static>(
 ) -> El {
     let (window_width, window_height) = cx.window_size();
     let card_width = DIALOG_SIZE.0.min(window_width).min(400.0);
-    let card_height = 400.0f32.min(window_height);
+    let card_height = 384.0f32.min(window_height);
     let x = ((window_width - card_width) * 0.5).max(0.0);
     let y = ((window_height - card_height) * 0.5).max(0.0);
 
@@ -511,7 +487,7 @@ fn centered<S: 'static>(
         .shadow(10.0, 36.0, Color::BLACK.alpha(0.45))
         .child(dialog_header(theme, "Settings", close))
         .child(settings_group(theme, dark, settings, apply, toggle, false))
-        .child(dialog_footer(theme, dark, settings_error, true, close))
+        .child(dialog_footer(theme, settings_error, true))
         .on_background_press_tx(swallow::<S>);
 
     el()
@@ -647,11 +623,11 @@ mod tests {
     }
 
     #[test]
-    fn the_done_button_closes_the_window() {
+    fn the_close_button_closes_the_window() {
         let mut runtime = Runtime::new(Shell::default(), view, DIALOG_SIZE, Env::new(true, 2.0));
         runtime.frame(0.0);
-        click(&mut runtime, "settings-done");
-        assert!(runtime.state.done, "Done closes the window");
+        click(&mut runtime, "settings-close");
+        assert!(runtime.state.done, "the header × closes the window");
     }
 
     #[test]
