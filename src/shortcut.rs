@@ -67,7 +67,6 @@ pub(crate) enum Backend {
 /// What the window asks the controller to do.
 pub(crate) enum Command {
     Set(Option<Shortcut>),
-    Stop,
 }
 
 /// The window's end of the controller.
@@ -114,7 +113,7 @@ pub(crate) fn test_link() -> Link {
 #[derive(Debug)]
 pub(crate) enum ShortcutEvent {
     Applied(Option<Shortcut>),
-    Denied { chord: Option<Shortcut>, message: String },
+    Denied { message: String },
     Revoked(String),
 }
 
@@ -162,7 +161,6 @@ mod tests {
         shell.shortcut_pending = true;
 
         shell.on_shortcut_event(ShortcutEvent::Denied {
-            chord: Some(chord("super+k")),
             message: "the compositor does not allow this key".into(),
         });
 

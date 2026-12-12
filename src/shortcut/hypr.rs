@@ -45,10 +45,8 @@ impl State {
             return;
         };
         let Some((keysym, mods)) = keysym(&chord) else {
-            self.emit(ShortcutEvent::Denied {
-                chord: Some(chord),
-                message: "This key cannot be bound on this desktop.".into(),
-            });
+            let _ = chord;
+            self.emit(ShortcutEvent::Denied { message: "This key cannot be bound on this desktop.".into() });
             return;
         };
         let hotkey = match &self.hotkey {
@@ -106,9 +104,8 @@ impl Dispatch<XxHotkeyV1, ()> for State {
                 }
             }
             xx_hotkey_v1::Event::Denied { reason: _, message } => {
-                let chord = state.pending.take().flatten();
+                state.pending = None;
                 state.emit(ShortcutEvent::Denied {
-                    chord,
                     message: if message.is_empty() {
                         "The desktop refused this shortcut.".into()
                     } else {
@@ -184,7 +181,7 @@ pub(crate) fn run(
     handle
         .insert_source(loop_channel, move |event, _, state: &mut State| match event {
             ChannelEvent::Msg(Command::Set(next)) => state.commit(next),
-            ChannelEvent::Msg(Command::Stop) | ChannelEvent::Closed => {
+            ChannelEvent::Closed => {
                 if let Some(hotkey) = state.hotkey.take() {
                     hotkey.destroy();
                 }

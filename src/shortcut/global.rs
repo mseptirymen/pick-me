@@ -69,9 +69,8 @@ pub(crate) fn run(app: AppHandle<Shell>, chord: Option<Shortcut>, commands: mpsc
             Err(ShortcutError::NotRunning) => std::thread::sleep(Duration::from_millis(50)),
             Err(err) => {
                 let message = rune_kit::shortcut_error_message(&err, chord.as_ref());
-                let chord = chord.clone();
                 app.update(move |shell, _| {
-                    shell.on_shortcut_event(ShortcutEvent::Denied { chord, message })
+                    shell.on_shortcut_event(ShortcutEvent::Denied { message })
                 });
                 break;
             }
@@ -83,13 +82,11 @@ pub(crate) fn run(app: AppHandle<Shell>, chord: Option<Shortcut>, commands: mpsc
                 Ok(id) => current = (!id.is_empty()).then_some(id),
                 Err(err) => {
                     let message = rune_kit::shortcut_error_message(&err, next.as_ref());
-                    let chord = next.clone();
                     app.update(move |shell, _| {
-                        shell.on_shortcut_event(ShortcutEvent::Denied { chord, message })
+                        shell.on_shortcut_event(ShortcutEvent::Denied { message })
                     });
                 }
             },
-            Command::Stop => break,
         }
     }
     // Dropping the registrar releases the current registration (and its binding lives only
