@@ -84,6 +84,12 @@ Closing the window any way (native ×, Done, Escape) returns to the picker via `
 headless preview has no Shell window to open, so its `settings` scene renders the same window
 content from the panel instead.
 
+Because every change reaches the window as a panel push (`AppHandle::update`), rune counts it as a
+commit this window's input did not cause and lands it at once. `Shell::sync_settings` calls
+`Tx::animated()` for that reason; without it the launch switch's knob jumps to its new side instead
+of sliding. A headless `Runtime::update` hides this — reproduce it with an `AppSpec::poll` that
+syncs, as `a_push_from_the_panel_slides_the_knob` does.
+
 ## Desktop entry
 
 `pick-me --install-desktop-entry` writes `$XDG_DATA_HOME/applications/dev.mich.pick-me.desktop` and
