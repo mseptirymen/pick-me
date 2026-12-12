@@ -15,6 +15,12 @@ path = "src/main.rs"
 rune = { git = "https://github.com/anomalyco/rune", rev = "239089f70247cf44a4584ecb5eb97136190e07d0" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "239089f70247cf44a4584ecb5eb97136190e07d0", default-features = false }
 xkbcommon = "0.9"
+wayland-client = "0.31"
+wayland-scanner = "0.31"
+calloop = "0.13"
+calloop-wayland-source = "0.3"
+bitflags = "2"
+wayland-backend = "0.3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 # Keep development builds responsive: Rune draws a GPU UI.

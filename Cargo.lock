@@ -2340,9 +2340,15 @@ dependencies = [
 name = "pick-me"
 version = "0.2.4"
 dependencies = [
+ "bitflags 2.13.2",
+ "calloop",
+ "calloop-wayland-source",
  "image",
  "rune",
  "rune-kit",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-scanner",
  "xkbcommon",
 ]
 

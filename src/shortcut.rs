@@ -8,6 +8,8 @@ use rune::Shortcut;
 use crate::Shell;
 
 pub(crate) mod global;
+pub(crate) mod hypr;
+pub(crate) mod protocol;
 
 /// What the shortcut does, shown in the desktop's own settings where it lists the action.
 pub(crate) const DESCRIPTION: &str = "Pick a color from the screen";
@@ -81,15 +83,23 @@ impl Link {
     }
 }
 
+fn choose(available: bool) -> Backend {
+    if available { Backend::Hypr } else { Backend::Rune }
+}
+
 /// Start the controller on its own thread and hand the window its link.
 pub(crate) fn start(app: rune::AppHandle<Shell>, chord: Option<Shortcut>) {
     let (tx, rx) = mpsc::channel();
     let handle = app.clone();
     std::thread::spawn(move || {
-        let link = Link { tx, backend: Backend::Rune };
+        let backend = choose(hypr::available());
+        let link = Link { tx, backend };
         let shown = chord.clone();
         handle.update(move |shell, _| shell.attach_shortcuts(link, shown));
-        global::run(handle, chord, rx);
+        match backend {
+            Backend::Hypr => hypr::run(handle, chord, rx),
+            Backend::Rune => global::run(handle, chord, rx),
+        }
     });
 }
 
@@ -169,6 +179,12 @@ mod tests {
         assert_eq!(keysym(&chord("super+bracketleft")), Some((0x5b, 8)));
         assert_eq!(keysym(&chord("ctrl+enter")), Some((0xff0d, 2)), "enter is XKB_KEY_Return");
         assert_eq!(keysym(&chord("alt+pageup")), Some((0xff55, 4)), "pageup is XKB_KEY_Prior");
+    }
+
+    #[test]
+    fn the_hyprland_backend_is_chosen_only_when_the_compositor_offers_it() {
+        assert_eq!(choose(true), Backend::Hypr);
+        assert_eq!(choose(false), Backend::Rune);
     }
 
     #[test]
