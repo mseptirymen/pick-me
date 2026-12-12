@@ -6,10 +6,18 @@
 //! route never loses a change, and the tray and the pick copy always see the same values.
 
 use rune::tok::{self, type_};
-use rune::{Color, Cx, El, Icon, Key, KeyEvent, Tx, col, el, icon, row, spacer, text};
-use rune_kit::{BySize, Kit, Select, SelectAppearance, Switch, SwitchMetrics};
+use rune::{
+    Color, Cx, El, Icon, Key, KeyEvent, Shortcut, ShortcutError, Tx, col, el, icon, row,
+    spacer, text,
+};
+use rune_kit::{
+    BySize, Kit, Select, SelectAppearance, ShortcutRecorder, ShortcutRecorderState, Switch,
+    SwitchMetrics,
+};
 
-use crate::Shell;
+use crate::shortcut::Backend;
+
+use crate::{Shell, shell_page, shell_record_shortcut, shell_shortcut_recorder};
 use crate::picker::{CopyKind, apply_launch_on_startup, persist_settings};
 use crate::settings::{Settings, ThemeMode};
 
@@ -44,11 +52,65 @@ static SLIDERS_ICON: Icon = Icon {
     body: r#"<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
 
+static KEYBOARD_ICON: Icon = Icon {
+    name: "settings-keyboard",
+    view: 24.0,
+    body: r#"<rect x="2" y="6" width="20" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
+};
+
 static CLOSE_ICON: Icon = Icon {
     name: "settings-close",
     view: 24.0,
     body: r#"<path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
+
+/// Which settings page the window shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Page {
+    #[default]
+    General,
+    Shortcuts,
+}
+
+impl Page {
+    fn title(self) -> &'static str {
+        match self {
+            Page::General => "General",
+            Page::Shortcuts => "Shortcuts",
+        }
+    }
+}
+
+/// What the Shortcuts page needs from the host: the recorder's own state and how the last
+/// change ended.
+pub(crate) struct ShortcutView<'a> {
+    pub(crate) page: Page,
+    pub(crate) recorder: &'a ShortcutRecorderState,
+    pub(crate) message: Option<&'a str>,
+    pub(crate) pending: bool,
+    pub(crate) backend: Option<Backend>,
+}
+
+/// The window's callbacks, grouped so the page functions stay readable.
+pub(crate) struct Host<S> {
+    pub(crate) apply: fn(&mut S, &mut Tx, SegmentAction),
+    pub(crate) toggle: fn(&mut S, &mut Tx),
+    pub(crate) toggle_menu: fn(&mut S, &mut Tx, MenuKind),
+    pub(crate) close_menu: fn(&mut S),
+    pub(crate) close: fn(&mut S, &mut Tx),
+    pub(crate) go: fn(&mut S, &mut Tx, Page),
+    pub(crate) record: fn(&mut S, Option<&Shortcut>, &mut Tx) -> Result<(), ShortcutError>,
+    pub(crate) access: fn(&mut S) -> &mut ShortcutRecorderState,
+}
+
+// fn pointers are Copy whatever the state type is, so the host is too.
+impl<S> Clone for Host<S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S> Copy for Host<S> {}
 
 /// A choice made in a segmented control, dispatched to whichever state hosts the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,19 +222,24 @@ pub fn on_close(shell: &mut Shell, _tx: &mut Tx) {
 
 pub fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
     let dark = shell.settings.theme.is_dark(cx.system_dark());
-    root(
-        cx,
-        tok::theme(dark),
-        dark,
-        shell.settings.clone(),
-        &shell.settings_error,
-        shell.open_menu,
-        shell_segment_action,
-        shell_toggle_menu,
-        shell_close_menu,
-        shell_toggle_launch,
-        shell_close,
-    )
+    let host = Host {
+        apply: shell_segment_action,
+        toggle: shell_toggle_launch,
+        toggle_menu: shell_toggle_menu,
+        close_menu: shell_close_menu,
+        close: shell_close,
+        go: shell_page,
+        record: shell_record_shortcut,
+        access: shell_shortcut_recorder,
+    };
+    let shortcut = ShortcutView {
+        page: shell.page,
+        recorder: &shell.shortcut_recorder,
+        message: shell.shortcut_message.as_deref(),
+        pending: shell.shortcut_pending,
+        backend: shell.shortcuts.as_ref().map(|link| link.backend),
+    };
+    root(cx, tok::theme(dark), dark, shell.settings.clone(), &shell.settings_error, shell.open_menu, shortcut, host)
 }
 
 /// The launch-on-startup switch: rune-kit's compact switch, rounded by the kit's metrics.
@@ -332,31 +399,25 @@ fn hairline(theme: tok::Theme) -> El {
     el().h(1.0).w_full().fill(theme.separator)
 }
 
-/// The grouped card of icon-led rows. Every control applies and saves immediately.
-/// Icon-led rows separated by hairlines, sitting directly on the pane. Wide: label
-/// left, control right, no descriptions. Narrow: title and description with the
-/// dropdown stacked full-width beneath.
-fn settings_group<S: 'static>(
+/// The General page: every setting that is not a shortcut.
+fn general_page<S: 'static>(
     kit: &Kit,
     layer: &mut Vec<El>,
     theme: tok::Theme,
     settings: Settings,
     open_menu: Option<MenuKind>,
-    apply: fn(&mut S, &mut Tx, SegmentAction),
-    toggle: fn(&mut S, &mut Tx),
-    toggle_menu: fn(&mut S, &mut Tx, MenuKind),
-    close_menu: fn(&mut S),
+    host: Host<S>,
     wide: bool,
     field_width: f32,
 ) -> El {
     let group = col().w_full();
     if wide {
         group
-            .child(wide_row(&APPEARANCE_ICON, "Appearance", theme, appearance_dropdown(kit, layer, settings.clone(), open_menu == Some(MenuKind::Theme), apply, toggle_menu, close_menu, false, 0.0)))
+            .child(wide_row(&APPEARANCE_ICON, "Appearance", theme, appearance_dropdown(kit, layer, settings.clone(), open_menu == Some(MenuKind::Theme), host.apply, host.toggle_menu, host.close_menu, false, 0.0)))
             .child(hairline(theme))
-            .child(wide_row(&POWER_ICON, "Launch on startup", theme, startup_switch(kit, settings.launch_on_startup, toggle)))
+            .child(wide_row(&POWER_ICON, "Launch on startup", theme, startup_switch(kit, settings.launch_on_startup, host.toggle)))
             .child(hairline(theme))
-            .child(wide_row(&COPY_ICON, "Default copy format", theme, copy_dropdown(kit, layer, settings.clone(), open_menu == Some(MenuKind::Copy), apply, toggle_menu, close_menu, false, 0.0)))
+            .child(wide_row(&COPY_ICON, "Default copy format", theme, copy_dropdown(kit, layer, settings, open_menu == Some(MenuKind::Copy), host.apply, host.toggle_menu, host.close_menu, false, 0.0)))
     } else {
         group
             .child(
@@ -365,7 +426,7 @@ fn settings_group<S: 'static>(
                     .pb(10.0)
                     .child(setting_row(&APPEARANCE_ICON, "Appearance", Some("Light, dark, or your system"), theme)),
             )
-            .child(row().pb(14.0).child(appearance_dropdown(kit, layer, settings.clone(), open_menu == Some(MenuKind::Theme), apply, toggle_menu, close_menu, true, field_width)))
+            .child(row().pb(14.0).child(appearance_dropdown(kit, layer, settings.clone(), open_menu == Some(MenuKind::Theme), host.apply, host.toggle_menu, host.close_menu, true, field_width)))
             .child(hairline(theme))
             .child(
                 row()
@@ -373,7 +434,7 @@ fn settings_group<S: 'static>(
                     .center_y()
                     .child(setting_row(&POWER_ICON, "Launch on startup", Some("Start Pick Me when you log in"), theme))
                     .child(spacer())
-                    .child(startup_switch(kit, settings.launch_on_startup, toggle)),
+                    .child(startup_switch(kit, settings.launch_on_startup, host.toggle)),
             )
             .child(hairline(theme))
             .child(
@@ -382,7 +443,62 @@ fn settings_group<S: 'static>(
                     .pb(10.0)
                     .child(setting_row(&COPY_ICON, "Default copy format", Some("For a pick or the copy shortcut"), theme)),
             )
-            .child(row().pb(14.0).child(copy_dropdown(kit, layer, settings.clone(), open_menu == Some(MenuKind::Copy), apply, toggle_menu, close_menu, true, field_width)))
+            .child(row().pb(14.0).child(copy_dropdown(kit, layer, settings, open_menu == Some(MenuKind::Copy), host.apply, host.toggle_menu, host.close_menu, true, field_width)))
+    }
+}
+
+/// The Shortcuts page: one recorder for the app-owned pick chord.
+fn shortcuts_page<S: 'static>(kit: &Kit, theme: tok::Theme, view: &ShortcutView<'_>, wide: bool, host: Host<S>) -> El {
+    let recorder = ShortcutRecorder::new("shortcut-recorder", view.recorder, host.access)
+        .label("Pick a color from the screen")
+        .on_change(host.record)
+        .build(kit);
+
+    let mut group = col().w_full();
+    group = if wide {
+        group.child(wide_row(&KEYBOARD_ICON, "Pick a color from the screen", theme, recorder))
+    } else {
+        group
+            .child(
+                col()
+                    .pt(14.0)
+                    .pb(10.0)
+                    .child(setting_row(&KEYBOARD_ICON, "Pick a color from the screen", Some("Start the screen eyedropper from anywhere"), theme)),
+            )
+            .child(row().pb(14.0).child(recorder))
+    };
+    if let Some(message) = view.message {
+        group = group.child(text(message.to_owned()).font(type_::LABEL).color(rune::oklch(0.68, 0.2, 25.0)).wrap());
+    } else if view.pending {
+        group = group.child(text("Applying…".to_owned()).font(type_::LABEL).color(theme.text_secondary));
+    } else if view.backend == Some(Backend::Hypr) {
+        group = group.child(
+            text("Pick Me holds this shortcut while it runs. Remove any compositor bind for the same keys.".to_owned())
+                .font(type_::LABEL)
+                .color(theme.text_secondary)
+                .wrap(),
+        );
+    }
+    group
+}
+
+/// The selected page's content.
+#[allow(clippy::too_many_arguments)]
+fn page_body<S: 'static>(
+    page: Page,
+    kit: &Kit,
+    layer: &mut Vec<El>,
+    theme: tok::Theme,
+    settings: Settings,
+    open_menu: Option<MenuKind>,
+    shortcut: &ShortcutView<'_>,
+    host: Host<S>,
+    wide: bool,
+    field_width: f32,
+) -> El {
+    match page {
+        Page::General => general_page(kit, layer, theme, settings, open_menu, host, wide, field_width),
+        Page::Shortcuts => shortcuts_page(kit, theme, shortcut, wide, host),
     }
 }
 
@@ -432,9 +548,44 @@ fn dialog_footer(theme: tok::Theme, settings_error: &Option<String>, show_versio
     }
 }
 
-/// The navigation sidebar: the General page (the only one for now), with the app version
-/// pinned at the bottom.
-fn sidebar(theme: tok::Theme) -> El {
+/// A sidebar row: a page's icon and name, highlighted while it is the page shown.
+fn nav_item<S: 'static>(key: &'static str, label: &'static str, glyph: &'static Icon, selected: bool, theme: tok::Theme, host: Host<S>, page: Page) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(format!("{label} settings"))
+        .focusable(true)
+        .h(34.0)
+        .px(10.0)
+        .gap(8.0)
+        .radius(8.0)
+        .fill(if selected { theme.control_track } else { Color::TRANSPARENT })
+        .center_y()
+        .hover(theme.hover)
+        .on_press_tx(move |state: &mut S, tx| (host.go)(state, tx, page))
+        .child(icon(glyph, 15.0).color(if selected { theme.text } else { theme.text_secondary }))
+        .child(text(label).font(type_::BODY).color(if selected { theme.text } else { theme.text_secondary }))
+}
+
+/// The narrow layout's page switcher: the same two pages as chips.
+fn page_chip<S: 'static>(key: &'static str, label: &'static str, selected: bool, theme: tok::Theme, host: Host<S>, page: Page) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(format!("{label} settings"))
+        .focusable(true)
+        .h(26.0)
+        .px(9.0)
+        .radius(7.0)
+        .fill(if selected { theme.control_track } else { Color::TRANSPARENT })
+        .center_y()
+        .hover(theme.hover)
+        .on_press_tx(move |state: &mut S, tx| (host.go)(state, tx, page))
+        .child(text(label).font(type_::LABEL).color(if selected { theme.text } else { theme.text_secondary }))
+}
+
+/// The navigation sidebar: General and Shortcuts, with the app version pinned at the bottom.
+fn sidebar<S: 'static>(theme: tok::Theme, host: Host<S>, page: Page) -> El {
     col()
         .key("settings-sidebar")
         .w(SIDEBAR_WIDTH)
@@ -442,18 +593,8 @@ fn sidebar(theme: tok::Theme) -> El {
         .fill(theme.bg)
         .padding(12.0)
         .gap(4.0)
-        .child(
-            row()
-                .key("nav-general")
-                .h(34.0)
-                .px(10.0)
-                .gap(8.0)
-                .radius(8.0)
-                .fill(theme.control_track)
-                .center_y()
-                .child(icon(&SLIDERS_ICON, 15.0).color(theme.text))
-                .child(text("General").font(type_::BODY).color(theme.text)),
-        )
+        .child(nav_item("nav-general", "General", &SLIDERS_ICON, page == Page::General, theme, host, Page::General))
+        .child(nav_item("nav-shortcuts", "Shortcuts", &KEYBOARD_ICON, page == Page::Shortcuts, theme, host, Page::Shortcuts))
         .child(spacer())
         .child(
             text(format!("v{}", env!("CARGO_PKG_VERSION")))
@@ -463,7 +604,7 @@ fn sidebar(theme: tok::Theme) -> El {
         )
 }
 
-/// The wide layout: sidebar at the left, the General pane at the right.
+/// The wide layout: sidebar at the left, the selected page at the right.
 fn two_pane<S: 'static>(
     kit: &Kit,
     layer: &mut Vec<El>,
@@ -471,18 +612,15 @@ fn two_pane<S: 'static>(
     settings: Settings,
     settings_error: &Option<String>,
     open_menu: Option<MenuKind>,
-    apply: fn(&mut S, &mut Tx, SegmentAction),
-    toggle: fn(&mut S, &mut Tx),
-    toggle_menu: fn(&mut S, &mut Tx, MenuKind),
-    close_menu: fn(&mut S),
-    close: fn(&mut S, &mut Tx),
+    shortcut: &ShortcutView<'_>,
+    host: Host<S>,
 ) -> El {
     row()
         .key("settings-window")
         .w_full()
         .h_full()
         .fill(theme.card)
-        .child(sidebar(theme))
+        .child(sidebar(theme, host, shortcut.page))
         .child(el().w(1.0).h_full().fill(theme.separator))
         .child(
             col()
@@ -490,9 +628,9 @@ fn two_pane<S: 'static>(
                 .h_full()
                 .padding(20.0)
                 .gap(16.0)
-                .child(dialog_header(theme, "General", close))
+                .child(dialog_header(theme, shortcut.page.title(), host.close))
                 .child(el().h(1.0).w_full().fill(theme.separator))
-                .child(settings_group(kit, layer, theme, settings, open_menu, apply, toggle, toggle_menu, close_menu, true, 0.0))
+                .child(page_body(shortcut.page, kit, layer, theme, settings, open_menu, shortcut, host, true, 0.0))
                 .child(dialog_footer(theme, settings_error, false)),
         )
         .on_background_press_tx(swallow::<S>)
@@ -509,11 +647,8 @@ fn centered<S: 'static>(
     settings: Settings,
     settings_error: &Option<String>,
     open_menu: Option<MenuKind>,
-    apply: fn(&mut S, &mut Tx, SegmentAction),
-    toggle: fn(&mut S, &mut Tx),
-    toggle_menu: fn(&mut S, &mut Tx, MenuKind),
-    close_menu: fn(&mut S),
-    close: fn(&mut S, &mut Tx),
+    shortcut: &ShortcutView<'_>,
+    host: Host<S>,
 ) -> El {
     let (window_width, window_height) = cx.window_size();
     let card_width = DIALOG_SIZE.0.min(window_width).min(400.0);
@@ -532,8 +667,14 @@ fn centered<S: 'static>(
         .radius(14.0)
         .clip_rounded(14.0)
         .shadow(10.0, 36.0, Color::BLACK.alpha(0.45))
-        .child(dialog_header(theme, "Settings", close))
-        .child(settings_group(kit, layer, theme, settings, open_menu, apply, toggle, toggle_menu, close_menu, false, card_width - 40.0))
+        .child(dialog_header(theme, shortcut.page.title(), host.close))
+        .child(
+            row()
+                .gap(6.0)
+                .child(page_chip("page-general", "General", shortcut.page == Page::General, theme, host, Page::General))
+                .child(page_chip("page-shortcuts", "Shortcuts", shortcut.page == Page::Shortcuts, theme, host, Page::Shortcuts)),
+        )
+        .child(page_body(shortcut.page, kit, layer, theme, settings, open_menu, shortcut, host, false, card_width - 40.0))
         .child(dialog_footer(theme, settings_error, true))
         .on_background_press_tx(swallow::<S>);
 
@@ -541,12 +682,13 @@ fn centered<S: 'static>(
         .key("settings-scrim")
         .w_full()
         .h_full()
-        .on_background_press_tx(move |state: &mut S, tx| close(state, tx))
+        .on_background_press_tx(move |state: &mut S, tx| (host.close)(state, tx))
         .child(card.absolute(x, y))
 }
 
 /// The window content: two panes when there is room, one card when there is not. Generic
 /// over the host state so the headless preview can render the same window from the panel.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn root<S: 'static>(
     cx: &mut Cx<S>,
     theme: tok::Theme,
@@ -554,15 +696,13 @@ pub(crate) fn root<S: 'static>(
     settings: Settings,
     settings_error: &Option<String>,
     open_menu: Option<MenuKind>,
-    apply: fn(&mut S, &mut Tx, SegmentAction),
-    toggle_menu: fn(&mut S, &mut Tx, MenuKind),
-    close_menu: fn(&mut S),
-    toggle: fn(&mut S, &mut Tx),
-    close: fn(&mut S, &mut Tx),
+    shortcut: ShortcutView<'_>,
+    host: Host<S>,
 ) -> El {
-    let mut kit = Kit::neutral(dark);
+    let kit = Kit::neutral(dark);
     // The switch is a round knob in a pill track: the compact switch a little larger than the
     // web look, where the kit's default is a pill knob in a wider capsule.
+    let mut kit = kit;
     kit.metrics.switch = Some(BySize {
         mini: SwitchMetrics {
             track_width: 28.0,
@@ -575,9 +715,9 @@ pub(crate) fn root<S: 'static>(
     });
     let mut layer: Vec<El> = Vec::new();
     let base = if cx.window_size().0 >= TWO_PANE_WIDTH {
-        two_pane(&kit, &mut layer, theme, settings, settings_error, open_menu, apply, toggle, toggle_menu, close_menu, close)
+        two_pane(&kit, &mut layer, theme, settings, settings_error, open_menu, &shortcut, host)
     } else {
-        centered(cx, &kit, &mut layer, theme, dark, settings, settings_error, open_menu, apply, toggle, toggle_menu, close_menu, close)
+        centered(cx, &kit, &mut layer, theme, dark, settings, settings_error, open_menu, &shortcut, host)
     };
     // Kit menus mount above the page, as Hex's layer does.
     let mut root = el().w_full().h_full().child(base);
@@ -822,6 +962,31 @@ mod tests {
         let [x2, ..] = rect(&runtime, "thumb");
         assert!((x2 - (x0 + 10.0)).abs() < 0.5, "the knob lands at the track's far end: {x0} -> {x2}");
         let _ = std::fs::remove_dir_all(&config_home);
+    }
+
+    #[test]
+    fn the_sidebar_switches_to_the_shortcuts_page() {
+        let mut runtime = shell_runtime();
+        runtime.frame(0.0);
+        click(&mut runtime, "nav-shortcuts");
+        runtime.frame(0.0);
+        assert_eq!(runtime.state.page, Page::Shortcuts);
+        assert!(runtime.presented("shortcut-recorder").is_some(), "the recorder is on the page");
+        click(&mut runtime, "nav-general");
+        runtime.frame(0.0);
+        assert_eq!(runtime.state.page, Page::General);
+        assert!(runtime.presented("shortcut-recorder").is_none());
+    }
+
+    #[test]
+    fn recording_a_chord_asks_the_controller_and_marks_it_pending() {
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| shell.attach_shortcuts(crate::shortcut::test_link(), Some("ctrl+alt+c".parse().unwrap())));
+        runtime.update(|shell, tx| {
+            let chord: rune::Shortcut = "ctrl+alt+k".parse().unwrap();
+            assert!(shell_record_shortcut(shell, Some(&chord), tx).is_ok());
+        });
+        assert!(runtime.state.shortcut_pending);
     }
 
     #[test]

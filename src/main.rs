@@ -45,6 +45,8 @@ pub(crate) struct Shell {
     /// Why the desktop refused or withdrew a chord, shown under the recorder.
     pub(crate) shortcut_message: Option<String>,
     pub(crate) shortcut_recorder: rune_kit::ShortcutRecorderState,
+    /// Which settings page is showing.
+    pub(crate) page: settings_dialog::Page,
 }
 
 impl Shell {
@@ -68,7 +70,7 @@ impl Shell {
                 self.show_shortcut(chord.clone());
                 self.set_shortcut(chord);
             }
-            shortcut::ShortcutEvent::Denied { chord: _, message } => {
+            shortcut::ShortcutEvent::Denied { message } => {
                 self.shortcut_pending = false;
                 self.shortcut_message = Some(message);
                 let applied = self.shortcut_applied.clone();
@@ -116,6 +118,25 @@ fn is_headless(args: &[String]) -> bool {
             "--snap" | "--tree" | "--script" | "--list-scenes" | "--list-windows" | "--trace" | "--strip" | "--video" | "--html" | "--desktop"
         )
     })
+}
+
+pub(crate) fn shell_page(shell: &mut Shell, _tx: &mut Tx, page: settings_dialog::Page) {
+    shell.page = page;
+}
+
+pub(crate) fn shell_record_shortcut(shell: &mut Shell, chord: Option<&rune::Shortcut>, _tx: &mut Tx) -> Result<(), rune::ShortcutError> {
+    if !shell.shortcut_pending
+        && let Some(link) = &shell.shortcuts
+    {
+        link.set(chord.cloned());
+        shell.shortcut_pending = true;
+        shell.shortcut_message = None;
+    }
+    Ok(())
+}
+
+pub(crate) fn shell_shortcut_recorder(shell: &mut Shell) -> &mut rune_kit::ShortcutRecorderState {
+    &mut shell.shortcut_recorder
 }
 
 fn open_shortcut(shell: &mut Shell, _tx: &mut Tx) {

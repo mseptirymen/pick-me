@@ -99,6 +99,10 @@ pub struct Panel {
     pub settings_error: Option<String>,
     /// Which dropdown is open, preview only (the live window is the Shell's).
     pub open_menu: Option<MenuKind>,
+    /// Which settings page the preview shows (live, the Shell owns this).
+    pub page: crate::settings_dialog::Page,
+    /// The preview's recorder state (live, the Shell owns this).
+    pub shortcut_recorder: rune_kit::ShortcutRecorderState,
     shell_handle: Option<AppHandle<Shell>>,
     /// The XDG config home settings and the autostart entry live under. Injected so tests
     /// never touch the real config.
@@ -122,6 +126,7 @@ pub struct Panel {
 impl Default for Panel {
     fn default() -> Self {
         let default = default_color();
+        let settings = Settings::default();
         Self {
             hsv: default.hsv(),
             hex: TextEdit::new(default.hex()),
@@ -130,10 +135,12 @@ impl Default for Panel {
             copied_at: None,
             notice: None,
             picking: false,
-            settings: Settings::default(),
+            settings: settings.clone(),
             show_settings: false,
             settings_error: None,
             open_menu: None,
+            page: crate::settings_dialog::Page::default(),
+            shortcut_recorder: rune_kit::ShortcutRecorderState::new(settings.shortcut),
             shell_handle: None,
             config_home: crate::desktop::config_home(),
             visible: false,
@@ -157,7 +164,13 @@ impl Panel {
 
     /// A panel with saved settings loaded from `config_home`.
     pub fn with_settings(settings: Settings, config_home: PathBuf, command: Option<&'static str>) -> Self {
-        Self { settings, config_home, pending: command, ..Self::default() }
+        Self {
+            shortcut_recorder: rune_kit::ShortcutRecorderState::new(settings.shortcut.clone()),
+            settings,
+            config_home,
+            pending: command,
+            ..Self::default()
+        }
     }
 
     /// A panel with the settings saved on this machine. An autostart entry left behind by
@@ -606,11 +619,40 @@ fn panel_close_preview(panel: &mut Panel, _tx: &mut Tx) {
     panel.show_settings = false;
 }
 
+fn panel_page(panel: &mut Panel, _tx: &mut Tx, page: crate::settings_dialog::Page) {
+    panel.page = page;
+}
+
+fn panel_record_shortcut(_panel: &mut Panel, _chord: Option<&rune::Shortcut>, _tx: &mut Tx) -> Result<(), rune::ShortcutError> {
+    Ok(())
+}
+
+fn panel_shortcut_recorder(panel: &mut Panel) -> &mut rune_kit::ShortcutRecorderState {
+    &mut panel.shortcut_recorder
+}
+
 pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
     // The headless preview has no second overlay, so its settings scene renders the dialog
     // in this window instead. Live, `show_settings` is always false.
     if panel.show_settings {
         let dark = panel.settings.theme.is_dark(cx.system_dark());
+        let host = crate::settings_dialog::Host {
+            apply: panel_segment_action,
+            toggle: panel_toggle_launch,
+            toggle_menu: panel_toggle_menu,
+            close_menu: panel_close_menu,
+            close: panel_close_preview,
+            go: panel_page,
+            record: panel_record_shortcut,
+            access: panel_shortcut_recorder,
+        };
+        let shortcut = crate::settings_dialog::ShortcutView {
+            page: panel.page,
+            recorder: &panel.shortcut_recorder,
+            message: None,
+            pending: false,
+            backend: None,
+        };
         return crate::settings_dialog::root(
             cx,
             tok::theme(dark),
@@ -618,11 +660,8 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
             panel.settings.clone(),
             &panel.settings_error,
             panel.open_menu,
-            panel_segment_action,
-            panel_toggle_menu,
-            panel_close_menu,
-            panel_toggle_launch,
-            panel_close_preview,
+            shortcut,
+            host,
         );
     }
     let dark = panel.settings.theme.is_dark(cx.system_dark());
