@@ -61,15 +61,33 @@ impl Registrar for GlobalRegistrar {
 
 /// Apply every change the window sends, announcing each outcome.
 fn pump<R: Registrar>(registrar: &mut R, commands: mpsc::Receiver<Command>, mut current: Option<String>, mut emit: impl FnMut(ShortcutEvent)) {
-    while let Ok(Command::Set(next)) = commands.recv() {
-        match apply(registrar, current.clone(), next.as_ref()) {
-            Ok(id) => {
-                current = (!id.is_empty()).then_some(id);
-                emit(ShortcutEvent::Applied(next));
+    while let Ok(command) = commands.recv() {
+        match command {
+            Command::Set(next) => match apply(registrar, current.clone(), next.as_ref()) {
+                Ok(id) => {
+                    current = (!id.is_empty()).then_some(id);
+                    emit(ShortcutEvent::Applied(next));
+                }
+                Err(err) => {
+                    let message = rune_kit::shortcut_error_message(&err, next.as_ref());
+                    emit(ShortcutEvent::Denied { message });
+                }
+            },
+            Command::Suspend => {
+                if let Some(id) = current.take() {
+                    registrar.release(id);
+                }
             }
-            Err(err) => {
-                let message = rune_kit::shortcut_error_message(&err, next.as_ref());
-                emit(ShortcutEvent::Denied { message });
+            Command::Resume(chord) => {
+                if current.is_none() {
+                    match apply(registrar, None, chord.as_ref()) {
+                        Ok(id) => current = (!id.is_empty()).then_some(id),
+                        Err(err) => {
+                            let message = rune_kit::shortcut_error_message(&err, chord.as_ref());
+                            emit(ShortcutEvent::Denied { message });
+                        }
+                    }
+                }
             }
         }
     }
@@ -149,6 +167,22 @@ mod tests {
             }
             other => panic!("expected two applied events, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn suspending_releases_the_chord_and_resuming_binds_it_again() {
+        let mut fake = Fake::default();
+        let (tx, rx) = mpsc::channel();
+        tx.send(Command::Set(Some(chord("ctrl+alt+c")))).unwrap();
+        tx.send(Command::Suspend).unwrap();
+        tx.send(Command::Resume(Some(chord("ctrl+alt+c")))).unwrap();
+        drop(tx);
+        let mut events = Vec::new();
+        pump(&mut fake, rx, None, |event| events.push(event));
+        assert_eq!(fake.registered.len(), 2, "the chord is registered again after the suspend");
+        assert_eq!(fake.released.len(), 1, "the recording released the chord");
+        assert!(matches!(events[0], ShortcutEvent::Applied(_)));
+        assert_eq!(events.len(), 1, "suspend and resume are window bookkeeping, not changes");
     }
 
     #[test]

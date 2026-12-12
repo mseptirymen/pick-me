@@ -27,12 +27,30 @@ struct State {
     qh: QueueHandle<State>,
     /// The chord a commit in flight asked for; `Bound` turns it into `Applied`.
     pending: Option<Option<Shortcut>>,
+    /// The chord the compositor currently has bound.
+    current: Option<Shortcut>,
 }
 
 impl State {
     fn emit(&self, event: ShortcutEvent) {
         let app = self.app.clone();
         app.update(move |shell, _| shell.on_shortcut_event(event));
+    }
+
+    /// Release the binding while the recorder listens, without telling the window the
+    /// shortcut was withdrawn.
+    fn suspend(&mut self) {
+        if let Some(hotkey) = self.hotkey.take() {
+            hotkey.destroy();
+        }
+        self.current = None;
+        self.pending = None;
+    }
+
+    fn resume(&mut self, chord: Option<Shortcut>) {
+        if chord != self.current {
+            self.commit(chord);
+        }
     }
 
     fn commit(&mut self, chord: Option<Shortcut>) {
@@ -100,6 +118,7 @@ impl Dispatch<XxHotkeyV1, ()> for State {
         match event {
             xx_hotkey_v1::Event::Bound => {
                 if let Some(pending) = state.pending.take() {
+                    state.current = pending.clone();
                     state.emit(ShortcutEvent::Applied(pending));
                 }
             }
@@ -197,6 +216,8 @@ pub(crate) fn run(
     handle
         .insert_source(loop_channel, move |event, _, state: &mut State| match event {
             ChannelEvent::Msg(Command::Set(next)) => state.commit(next),
+            ChannelEvent::Msg(Command::Suspend) => state.suspend(),
+            ChannelEvent::Msg(Command::Resume(chord)) => state.resume(chord),
             ChannelEvent::Closed => {
                 if let Some(hotkey) = state.hotkey.take() {
                     hotkey.destroy();
@@ -206,7 +227,7 @@ pub(crate) fn run(
         })
         .expect("the command channel");
 
-    let mut state = State { app, manager, hotkey: None, qh: qh.clone(), pending: None };
+    let mut state = State { app, manager, hotkey: None, qh: qh.clone(), pending: None, current: None };
     state.commit(chord);
     let _ = event_loop.run(Duration::from_millis(500), &mut state, |_| {});
 }

@@ -42,6 +42,8 @@ pub(crate) struct Shell {
     pub(crate) shortcut_applied: Option<rune::Shortcut>,
     /// A change is with the controller.
     pub(crate) shortcut_pending: bool,
+    /// The binding is released because the recorder is listening.
+    pub(crate) shortcut_suspended: bool,
     /// Why the desktop refused or withdrew a chord, shown under the recorder.
     pub(crate) shortcut_message: Option<String>,
     pub(crate) shortcut_recorder: rune_kit::ShortcutRecorderState,
@@ -84,6 +86,23 @@ impl Shell {
                 // Nothing is bound now: let the same chord be recorded again.
                 self.shortcut_recorder.mark_unregistered();
             }
+        }
+    }
+
+    /// Release the global chord while the recorder listens, so the very chord it is meant to
+    /// record reaches the field instead of starting a pick, and put the current chord back
+    /// once recording ends (unless a change is on its way to the controller).
+    pub(crate) fn sync_shortcut_suspension(&mut self) {
+        let recording = self.shortcut_recorder.is_recording();
+        let Some(link) = self.shortcuts.clone() else {
+            return;
+        };
+        if recording && !self.shortcut_suspended {
+            link.suspend();
+            self.shortcut_suspended = true;
+        } else if !recording && self.shortcut_suspended && !self.shortcut_pending {
+            link.resume(self.shortcut_applied.clone());
+            self.shortcut_suspended = false;
         }
     }
 
@@ -143,6 +162,13 @@ pub(crate) fn shell_record_shortcut(shell: &mut Shell, chord: Option<&rune::Shor
 
 pub(crate) fn shell_shortcut_recorder(shell: &mut Shell) -> &mut rune_kit::ShortcutRecorderState {
     &mut shell.shortcut_recorder
+}
+
+/// The settings window's poll: notice the recorder starting or ending, so the global chord is
+/// out of the way while it captures and back afterwards.
+fn settings_poll(shell: &mut Shell, _time: f64, _tx: &mut Tx) -> bool {
+    shell.sync_shortcut_suspension();
+    false
 }
 
 fn open_shortcut(shell: &mut Shell, _tx: &mut Tx) {
@@ -272,6 +298,7 @@ fn run(command: Option<&'static str>) {
     let spec = AppSpec::<Shell> {
         min_size: Some((420.0, 280.0)),
         on_key: Some(settings_dialog::on_key),
+        poll: Some(settings_poll),
         ..AppSpec::new("Pick Me Settings", settings_dialog::DIALOG_SIZE, Shell::default, settings_dialog::view)
     };
     let mut app = App::new(spec)

@@ -67,8 +67,13 @@ pub(crate) enum Backend {
 }
 
 /// What the window asks the controller to do.
+#[derive(Debug)]
 pub(crate) enum Command {
     Set(Option<Shortcut>),
+    /// Release the binding while the recorder listens, so the chord reaches it.
+    Suspend,
+    /// Put `chord` back after recording ends.
+    Resume(Option<Shortcut>),
 }
 
 /// The window's end of the controller.
@@ -80,6 +85,14 @@ pub(crate) struct Link {
 impl Link {
     pub(crate) fn set(&self, chord: Option<Shortcut>) {
         let _ = self.tx.send(Command::Set(chord));
+    }
+
+    pub(crate) fn suspend(&self) {
+        let _ = self.tx.send(Command::Suspend);
+    }
+
+    pub(crate) fn resume(&self, chord: Option<Shortcut>) {
+        let _ = self.tx.send(Command::Resume(chord));
     }
 }
 
@@ -106,8 +119,14 @@ pub(crate) fn start(app: rune::AppHandle<Shell>, chord: Option<Shortcut>) {
 /// A link whose commands go nowhere, for tests and the headless preview.
 #[cfg(test)]
 pub(crate) fn test_link() -> Link {
-    let (tx, _rx) = mpsc::channel();
-    Link { tx }
+    link_with_commands().0
+}
+
+/// A link and the commands it sends, for tests that watch the controller traffic.
+#[cfg(test)]
+pub(crate) fn link_with_commands() -> (Link, mpsc::Receiver<Command>) {
+    let (tx, rx) = mpsc::channel();
+    (Link { tx }, rx)
 }
 
 /// How a binding attempt ended, sent back to the window by whichever backend ran it.
@@ -169,6 +188,49 @@ mod tests {
         assert_eq!(shell.shortcut_recorder.shortcut(), Some(&chord("ctrl+alt+c")));
         assert_eq!(shell.shortcut_message.as_deref(), Some("the compositor does not allow this key"));
         assert!(!shell.shortcut_pending);
+    }
+
+    #[test]
+    fn recording_releases_the_binding_and_restores_it_afterwards() {
+        let (link, commands) = link_with_commands();
+        let mut shell = Shell::default();
+        shell.attach_shortcuts(link, Some(chord("ctrl+alt+c")));
+
+        shell.shortcut_recorder.begin();
+        shell.sync_shortcut_suspension();
+        assert!(matches!(commands.try_recv(), Ok(Command::Suspend)), "recording releases the chord");
+
+        shell.shortcut_recorder.cancel();
+        shell.sync_shortcut_suspension();
+        match commands.try_recv() {
+            Ok(Command::Resume(Some(chord))) => assert_eq!(chord.to_string(), "ctrl+alt+c"),
+            other => panic!("expected the chord back, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn nothing_is_restored_while_a_new_chord_is_applying() {
+        let (link, commands) = link_with_commands();
+        let mut shell = Shell::default();
+        shell.attach_shortcuts(link, Some(chord("ctrl+alt+c")));
+        shell.shortcut_recorder.begin();
+        shell.sync_shortcut_suspension();
+        assert!(matches!(commands.try_recv(), Ok(Command::Suspend)));
+
+        // The recorder ended and a change is with the controller: the controller rebinds.
+        shell.shortcut_recorder.cancel();
+        shell.shortcut_pending = true;
+        shell.sync_shortcut_suspension();
+        assert!(commands.try_recv().is_err(), "no resume while applying");
+
+        // The accepted change clears pending; the next sync restores the new chord.
+        shell.shortcut_pending = false;
+        shell.shortcut_applied = Some(chord("ctrl+alt+k"));
+        shell.sync_shortcut_suspension();
+        match commands.try_recv() {
+            Ok(Command::Resume(Some(chord))) => assert_eq!(chord.to_string(), "ctrl+alt+k"),
+            other => panic!("expected the new chord, got {other:?}"),
+        }
     }
 
     #[test]

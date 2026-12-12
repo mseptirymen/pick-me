@@ -213,6 +213,8 @@ pub fn on_key(shell: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// Every close route (the window's ×, Done, Escape) lands here: return to the picker.
 pub fn on_close(shell: &mut Shell, _tx: &mut Tx) {
+    shell.shortcut_recorder.cancel();
+    shell.sync_shortcut_suspension();
     shell.done = true;
     if let Some(panel) = &shell.panel {
         let panel = panel.clone();
