@@ -7,7 +7,7 @@
 
 use rune::tok::{self, type_};
 use rune::{Color, Cx, El, Icon, Key, KeyEvent, Tx, col, el, icon, row, spacer, text};
-use rune_kit::{Kit, Select, SelectAppearance, Switch};
+use rune_kit::{BySize, Kit, Select, SelectAppearance, Switch, SwitchMetrics};
 
 use crate::Shell;
 use crate::picker::{CopyKind, apply_launch_on_startup, persist_settings};
@@ -165,10 +165,9 @@ pub fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
     )
 }
 
-/// The launch-on-startup switch: rune-kit's web-style switch.
+/// The launch-on-startup switch: rune-kit's compact switch, rounded by the kit's metrics.
 fn startup_switch<S: 'static>(kit: &Kit, on: bool, toggle: fn(&mut S, &mut Tx)) -> El {
     Switch::new(on)
-        .web()
         .label("Launch on startup")
         .hide_label()
         .on_toggle_tx(move |state: &mut S, tx: &mut Tx| toggle(state, tx))
@@ -551,7 +550,19 @@ pub(crate) fn root<S: 'static>(
     toggle: fn(&mut S, &mut Tx),
     close: fn(&mut S, &mut Tx),
 ) -> El {
-    let kit = Kit::neutral(dark);
+    let mut kit = Kit::neutral(dark);
+    // The switch is a round knob in a pill track: the compact switch at web dimensions,
+    // where the kit's default is a pill knob in a wider capsule.
+    kit.metrics.switch = Some(BySize {
+        mini: SwitchMetrics {
+            track_width: 24.0,
+            track_height: 16.0,
+            knob_width: 12.0,
+            knob_height: 12.0,
+            inset: 2.0,
+        },
+        ..SwitchMetrics::NS_SWITCH
+    });
     let mut layer: Vec<El> = Vec::new();
     let base = if cx.window_size().0 >= TWO_PANE_WIDTH {
         two_pane(&kit, &mut layer, theme, settings, settings_error, open_menu, apply, toggle, toggle_menu, close_menu, close)
@@ -746,6 +757,27 @@ mod tests {
         runtime.update(|shell, tx| shell_segment_action(shell, tx, SegmentAction::Theme(ThemeMode::Dark)));
         runtime.frame(0.0);
         assert_eq!(runtime.state.settings.theme, ThemeMode::Dark, "the pane's controls still work");
+        let _ = std::fs::remove_dir_all(&config_home);
+    }
+
+    #[test]
+    fn the_launch_switch_is_a_round_knob_that_slides() {
+        let config_home = temp_config_home("round-knob");
+        let mut shell = Shell::default();
+        shell.config_home = config_home.clone();
+        let mut runtime = Runtime::new(shell, view, DIALOG_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        let [x0, _, w0, h0] = rect(&runtime, "thumb");
+        assert_eq!((w0, h0), (12.0, 12.0), "the knob is a 12 point circle");
+        click(&mut runtime, "launch-on-startup");
+        runtime.frame(0.008);
+        let [x1, ..] = rect(&runtime, "thumb");
+        assert!(x1 > x0 && x1 < x0 + 8.0, "the knob slides rather than jumps: {x0} -> {x1}");
+        for _ in 0..40 {
+            runtime.frame(0.016);
+        }
+        let [x2, ..] = rect(&runtime, "thumb");
+        assert!((x2 - (x0 + 8.0)).abs() < 0.5, "the knob lands at the track's far end: {x0} -> {x2}");
         let _ = std::fs::remove_dir_all(&config_home);
     }
 
