@@ -5,6 +5,47 @@ use std::sync::mpsc;
 
 use rune::Shortcut;
 
+/// The compositor's view of a chord: an XKB keysym plus the protocol's modifier bits
+/// (shift 1, ctrl 2, alt 4, super 8).
+pub(crate) fn keysym(chord: &Shortcut) -> Option<(u32, u32)> {
+    let text = chord.to_string();
+    let mut mods = 0;
+    let mut key = None;
+    for part in text.split('+') {
+        let part = part.trim();
+        match part {
+            "ctrl" => mods |= 2,
+            "alt" => mods |= 4,
+            "shift" => mods |= 1,
+            "super" => mods |= 8,
+            other => {
+                if key.is_some() {
+                    return None;
+                }
+                key = Some(other);
+            }
+        }
+    }
+    keysym_for_name(key?).map(|sym| (sym, mods))
+}
+
+fn keysym_for_name(key: &str) -> Option<u32> {
+    let name = match key {
+        "enter" => "Return",
+        "escape" => "Escape",
+        "backspace" => "BackSpace",
+        "pageup" => "Prior",
+        "pagedown" => "Next",
+        "printscreen" => "Print",
+        "capslock" => "Caps_Lock",
+        "numlock" => "Num_Lock",
+        "scrolllock" => "Scroll_Lock",
+        other => other,
+    };
+    let sym = xkbcommon::xkb::keysym_from_name(name, xkbcommon::xkb::KEYSYM_CASE_INSENSITIVE);
+    (sym.raw() != 0).then_some(sym.raw())
+}
+
 /// Which backend binds the chord; the window uses it for the hint under the recorder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Backend {
@@ -100,6 +141,21 @@ mod tests {
         assert_eq!(shell.shortcut_recorder.shortcut(), Some(&chord("ctrl+alt+c")));
         assert_eq!(shell.shortcut_message.as_deref(), Some("the compositor does not allow this key"));
         assert!(!shell.shortcut_pending);
+    }
+
+    #[test]
+    fn a_chord_maps_to_a_keysym_and_protocol_modifiers() {
+        assert_eq!(keysym(&chord("ctrl+alt+c")), Some((0x63, 2 | 4)));
+        assert_eq!(keysym(&chord("shift+f13")), Some((0xffca, 1)), "f13 is XKB_KEY_F13");
+        assert_eq!(keysym(&chord("super+bracketleft")), Some((0x5b, 8)));
+        assert_eq!(keysym(&chord("ctrl+enter")), Some((0xff0d, 2)), "enter is XKB_KEY_Return");
+        assert_eq!(keysym(&chord("alt+pageup")), Some((0xff55, 4)), "pageup is XKB_KEY_Prior");
+    }
+
+    #[test]
+    fn a_key_without_a_keysym_is_refused() {
+        assert_eq!(keysym_for_name("fnord"), None);
+        assert_eq!(keysym_for_name("Return"), Some(0xff0d));
     }
 
     #[test]
