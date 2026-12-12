@@ -201,7 +201,7 @@ impl Panel {
     pub fn open_settings(&mut self) {
         self.hide();
         if let Some(shell) = &self.shell_handle {
-            let settings = self.settings;
+            let settings = self.settings.clone();
             let settings_error = self.settings_error.clone();
             shell.update(move |shell, tx| shell.sync_settings(tx, settings, settings_error));
             shell.open();
@@ -212,7 +212,7 @@ impl Panel {
     /// every change the panel persists, so the window never shows a stale snapshot.
     fn push_settings_to_shell(&self) {
         if let Some(shell) = &self.shell_handle {
-            let settings = self.settings;
+            let settings = self.settings.clone();
             let settings_error = self.settings_error.clone();
             shell.update(move |shell, tx| shell.sync_settings(tx, settings, settings_error));
         }
@@ -609,7 +609,7 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
             cx,
             tok::theme(dark),
             dark,
-            panel.settings,
+            panel.settings.clone(),
             &panel.settings_error,
             panel.open_menu,
             panel_segment_action,

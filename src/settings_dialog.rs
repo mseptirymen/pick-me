@@ -159,7 +159,7 @@ pub fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
         cx,
         tok::theme(dark),
         dark,
-        shell.settings,
+        shell.settings.clone(),
         &shell.settings_error,
         shell.open_menu,
         shell_segment_action,
@@ -347,11 +347,11 @@ fn settings_group<S: 'static>(
     let group = col().w_full();
     if wide {
         group
-            .child(wide_row(&APPEARANCE_ICON, "Appearance", theme, appearance_dropdown(kit, layer, settings, open_menu == Some(MenuKind::Theme), apply, toggle_menu, close_menu, false, 0.0)))
+            .child(wide_row(&APPEARANCE_ICON, "Appearance", theme, appearance_dropdown(kit, layer, settings.clone(), open_menu == Some(MenuKind::Theme), apply, toggle_menu, close_menu, false, 0.0)))
             .child(hairline(theme))
             .child(wide_row(&POWER_ICON, "Launch on startup", theme, startup_switch(kit, settings.launch_on_startup, toggle)))
             .child(hairline(theme))
-            .child(wide_row(&COPY_ICON, "Default copy format", theme, copy_dropdown(kit, layer, settings, open_menu == Some(MenuKind::Copy), apply, toggle_menu, close_menu, false, 0.0)))
+            .child(wide_row(&COPY_ICON, "Default copy format", theme, copy_dropdown(kit, layer, settings.clone(), open_menu == Some(MenuKind::Copy), apply, toggle_menu, close_menu, false, 0.0)))
     } else {
         group
             .child(
@@ -360,7 +360,7 @@ fn settings_group<S: 'static>(
                     .pb(10.0)
                     .child(setting_row(&APPEARANCE_ICON, "Appearance", Some("Light, dark, or your system"), theme)),
             )
-            .child(row().pb(14.0).child(appearance_dropdown(kit, layer, settings, open_menu == Some(MenuKind::Theme), apply, toggle_menu, close_menu, true, field_width)))
+            .child(row().pb(14.0).child(appearance_dropdown(kit, layer, settings.clone(), open_menu == Some(MenuKind::Theme), apply, toggle_menu, close_menu, true, field_width)))
             .child(hairline(theme))
             .child(
                 row()
@@ -377,7 +377,7 @@ fn settings_group<S: 'static>(
                     .pb(10.0)
                     .child(setting_row(&COPY_ICON, "Default copy format", Some("For a pick or the copy shortcut"), theme)),
             )
-            .child(row().pb(14.0).child(copy_dropdown(kit, layer, settings, open_menu == Some(MenuKind::Copy), apply, toggle_menu, close_menu, true, field_width)))
+            .child(row().pb(14.0).child(copy_dropdown(kit, layer, settings.clone(), open_menu == Some(MenuKind::Copy), apply, toggle_menu, close_menu, true, field_width)))
     }
 }
 
@@ -743,8 +743,8 @@ mod tests {
     #[test]
     fn syncing_takes_the_panels_snapshot() {
         let mut runtime = Runtime::new(Shell::default(), view, DIALOG_SIZE, Env::new(true, 2.0));
-        let saved = Settings { theme: ThemeMode::Light, default_copy: CopyKind::Rgb, launch_on_startup: true };
-        runtime.update(|shell, tx| shell.sync_settings(tx, saved, None));
+        let saved = Settings { theme: ThemeMode::Light, default_copy: CopyKind::Rgb, launch_on_startup: true, ..Settings::default() };
+        runtime.update(|shell, tx| shell.sync_settings(tx, saved.clone(), None));
         assert_eq!(runtime.state.settings, saved);
     }
 
@@ -775,7 +775,7 @@ mod tests {
         if shell.settings.launch_on_startup == on {
             return false;
         }
-        let mut settings = shell.settings;
+        let mut settings = shell.settings.clone();
         settings.launch_on_startup = on;
         shell.sync_settings(tx, settings, None);
         true

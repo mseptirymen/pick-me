@@ -1,12 +1,21 @@
-//! Persisted user settings: appearance, the default copy format, and launch-on-startup.
+//! Persisted user settings: appearance, the default copy format, launch-on-startup, and the
+//! pick shortcut.
 //!
 //! Stored as `key=value` lines in `$XDG_CONFIG_HOME/pick-me/settings.txt`. The format is
-//! deliberately hand-rolled: three keys do not justify a serialization dependency, and a
+//! deliberately hand-rolled: four keys do not justify a serialization dependency, and a
 //! tolerant reader means a hand-edited or partially written file still loads.
 
 use std::path::{Path, PathBuf};
 
+use rune::Shortcut;
+
 use crate::picker::CopyKind;
+
+/// The built-in pick chord: a literal Control chord on every platform, never the macOS `mod`
+/// key (`AGENTS.md`).
+pub fn default_shortcut() -> Shortcut {
+    "ctrl+alt+c".parse().expect("the built-in chord parses")
+}
 
 /// Whether the panel follows the system theme or pins light or dark.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -63,11 +72,12 @@ impl ThemeMode {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub theme: ThemeMode,
     pub default_copy: CopyKind,
     pub launch_on_startup: bool,
+    pub shortcut: Option<Shortcut>,
 }
 
 impl Default for Settings {
@@ -76,6 +86,7 @@ impl Default for Settings {
             theme: ThemeMode::System,
             default_copy: CopyKind::Hex,
             launch_on_startup: false,
+            shortcut: Some(default_shortcut()),
         }
     }
 }
@@ -106,11 +117,16 @@ impl Settings {
     }
 
     pub fn encode(&self) -> String {
+        let shortcut = match &self.shortcut {
+            Some(chord) => chord.to_string(),
+            None => "none".to_owned(),
+        };
         format!(
-            "theme={}\ndefault_copy={}\nlaunch_on_startup={}\n",
+            "theme={}\ndefault_copy={}\nlaunch_on_startup={}\nshortcut={}\n",
             self.theme.key(),
             self.default_copy.key(),
-            self.launch_on_startup
+            self.launch_on_startup,
+            shortcut
         )
     }
 
@@ -137,6 +153,14 @@ impl Settings {
                     "true" => settings.launch_on_startup = true,
                     "false" => settings.launch_on_startup = false,
                     _ => {}
+                },
+                "shortcut" => match value.trim() {
+                    "none" => settings.shortcut = None,
+                    text => {
+                        if let Ok(chord) = text.parse::<Shortcut>() {
+                            settings.shortcut = Some(chord);
+                        }
+                    }
                 },
                 _ => {}
             }
@@ -192,6 +216,7 @@ mod tests {
             theme: ThemeMode::Dark,
             default_copy: CopyKind::Hsl,
             launch_on_startup: true,
+            ..Settings::default()
         };
         assert_eq!(Settings::decode(&settings.encode()), settings);
     }
@@ -229,12 +254,31 @@ mod tests {
     }
 
     #[test]
+    fn a_shortcut_round_trips_and_none_is_kept() {
+        let chord: rune::Shortcut = "ctrl+alt+k".parse().unwrap();
+        let settings = Settings { shortcut: Some(chord), ..Settings::default() };
+        assert!(settings.encode().contains("shortcut=ctrl+alt+k"));
+        assert_eq!(Settings::decode(&settings.encode()), settings);
+
+        let cleared = Settings { shortcut: None, ..Settings::default() };
+        assert!(cleared.encode().contains("shortcut=none"));
+        assert_eq!(Settings::decode(&cleared.encode()).shortcut, None, "none survives a reload");
+    }
+
+    #[test]
+    fn a_missing_or_unreadable_shortcut_falls_back_to_the_default() {
+        assert_eq!(Settings::decode("theme=dark\n").shortcut, Some(default_shortcut()));
+        assert_eq!(Settings::decode("shortcut=not a chord\n").shortcut, Some(default_shortcut()));
+    }
+
+    #[test]
     fn saving_then_loading_round_trips() {
         let dir = temp_dir("roundtrip");
         let settings = Settings {
             theme: ThemeMode::Light,
             default_copy: CopyKind::Rgb,
             launch_on_startup: true,
+            ..Settings::default()
         };
         let path = settings.save(&dir).expect("save");
         assert_eq!(path, dir.join("pick-me").join("settings.txt"));
