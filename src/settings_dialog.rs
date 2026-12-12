@@ -14,7 +14,7 @@ use crate::picker::{CopyKind, apply_launch_on_startup, persist_settings};
 use crate::settings::{Settings, ThemeMode};
 
 /// The settings window's size: a sidebar plus the General pane.
-pub const DIALOG_SIZE: (f32, f32) = (648.0, 272.0);
+pub const DIALOG_SIZE: (f32, f32) = (648.0, 420.0);
 
 const SIDEBAR_WIDTH: f32 = 184.0;
 /// Below this window width the sidebar gives way to the single-pane card.
