@@ -17,7 +17,8 @@ Wayland has no `XGrabKey`: only the compositor can consume a global key. Two rou
 this design uses both:
 
 1. **`xx_hotkey_manager_v1`** (Hyprland 0.57+, also exported under its old name
-   `vicinae_hotkey_manager_v1`). A client connects to the compositor, asks for a keysym plus
+   `vicinae_hotkey_manager_v1`, which is not targeted: every release that ships the old name
+   ships `xx` too). A client connects to the compositor, asks for a keysym plus
    modifiers, and gets `bound` or `denied`. Rebinding is another commit, a denied commit keeps
    the previous binding, and the binding dies with the client connection. The protocol's own
    description says "no out-of-band user configuration and no persisted compositor state". This
@@ -47,7 +48,7 @@ A controller in `src/shortcut.rs` picks one backend at startup and owns it for t
 lifetime:
 
 - **`hypr`** — the Wayland worker. Connects to `WAYLAND_DISPLAY`, binds
-  `xx_hotkey_manager_v1` (falling back to `vicinae_hotkey_manager_v1`), calls `set_app_id`
+  `xx_hotkey_manager_v1` (or falls back to Rune when it is absent), calls `set_app_id`
   (`dev.mich.pick-me`, the desktop id), `create_hotkey`, `set_key_trigger`, `set_description`,
   then `commit`. On `triggered` it toggles the panel exactly like `open_shortcut` does today.
   On `denied`/`revoked` it reports the message to the window and keeps the old chord.
@@ -65,8 +66,8 @@ hotkey manager, use it; otherwise ask Rune.
 ```
 src/shortcut.rs          controller, command channel, backend selection, keysym mapping
 src/shortcut/hypr.rs     Wayland connection, calloop loop, protocol handlers
-src/shortcut/rune.rs     runtime registration through AppHandle
-src/shortcut/protocol/   vendored xx-hotkey-v1.xml and vicinae-hotkey-v1.xml (MIT)
+src/shortcut/global.rs   runtime registration through AppHandle
+src/shortcut/protocol/   the vendored xx-hotkey-v1.xml (MIT)
 build.rs                 wayland-scanner codegen for the two protocols
 ```
 
