@@ -247,7 +247,7 @@ fn appearance_control<S: 'static>(
 ) -> El {
     segmented(
         theme,
-        theme.card,
+        if fill { theme.bg } else { theme.card },
         fill,
         vec![
             segment(theme, dark, ThemeMode::System.label(), "theme-system", settings.theme == ThemeMode::System, SegmentAction::Theme(ThemeMode::System), apply, fill),
@@ -266,7 +266,7 @@ fn copy_control<S: 'static>(
 ) -> El {
     segmented(
         theme,
-        theme.card,
+        if fill { theme.bg } else { theme.card },
         fill,
         vec![
             segment(theme, dark, CopyKind::Hex.label(), "copy-hex", settings.default_copy == CopyKind::Hex, SegmentAction::DefaultCopy(CopyKind::Hex), apply, fill),
@@ -293,8 +293,9 @@ fn hairline(theme: tok::Theme) -> El {
 }
 
 /// The grouped card of icon-led rows. Every control applies and saves immediately.
-/// The grouped card of icon-led rows. Wide: label left, control right, no descriptions.
-/// Narrow: title and description with the control stacked full-width beneath.
+/// Icon-led rows separated by hairlines, sitting directly on the pane — no card of
+/// their own. Wide: label left, control right, no descriptions. Narrow: title and
+/// description with the control stacked full-width beneath.
 fn settings_group<S: 'static>(
     theme: tok::Theme,
     dark: bool,
@@ -303,12 +304,7 @@ fn settings_group<S: 'static>(
     toggle: fn(&mut S, &mut Tx),
     wide: bool,
 ) -> El {
-    let group = col()
-        .w_full()
-        .fill(theme.bg)
-        .border(1.0, theme.card_border)
-        .radius(10.0)
-        .clip_rounded(10.0);
+    let group = col().w_full();
     if wide {
         group
             .child(wide_row(&APPEARANCE_ICON, "Appearance", theme, appearance_control(theme, dark, settings, apply, false)))
