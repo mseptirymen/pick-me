@@ -33,20 +33,23 @@ The app also has a single-instance socket: `pick-me --toggle`, `--open`, `--pick
 running instance instead of starting another copy.
 
 On Wayland the global shortcut needs the desktop entry installed under
-`~/.local/share/applications`; without it the portal declines the shortcut. The installer writes
-it (via `--install-desktop-entry`); a source build needs to run that command too.
-
-On Hyprland 0.57+ the portal registers the action but ignores the preferred chord. Bind it in the
-Lua config, or bind `--toggle`:
-
-```lua
-hl.bind("CTRL + ALT + C", hl.dsp.exec_cmd("/path/to/pick-me --toggle"))
-```
+`~/.local/share/applications`; without it a desktop's shortcut portal declines the registration.
+The installer writes it (via `--install-desktop-entry`); a source build needs to run that command
+too.
 
 ## Shortcut safety
 
-The shortcut is `ctrl+alt+c` (Control+Option+C on macOS), a literal Control chord on both platforms
-rather than Cmd on macOS. Do not change it to a Cmd/`mod` chord without checking macOS menu conflicts.
+The shortcut is the app's own. On Hyprland it is bound through the compositor's
+`xx_hotkey_manager_v1` (client-managed hotkeys: the app commits the chord and the binding dies with
+its connection); elsewhere through rune's global shortcut (the portal on GNOME/KDE, a real grab on
+X11/macOS/Windows). The chord lives in `settings.txt` as `shortcut=` and is changed on the settings
+window's Shortcuts page. No compositor configuration is written, and the chord does nothing while
+the app is not running. A compositor bind that execs `pick-me --toggle` for the same chord fires
+twice now that the app owns it; remove it (Hyprland's denial message names the conflicting bind).
+
+The default is `ctrl+alt+c` (Control+Option+C on macOS), a literal Control chord on both platforms
+rather than Cmd on macOS. Do not change the default to a Cmd/`mod` chord without checking macOS
+menu conflicts. A user-chosen chord is theirs; the recorder requires a non-latching modifier.
 
 The shortcut starts the screen eyedropper, not the panel: a click copies the picked HEX and opens the
 panel with that color, and a second press cancels a pick in progress. `--toggle` shares that path;
