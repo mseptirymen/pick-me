@@ -13,7 +13,7 @@ use crate::picker::{CopyKind, apply_launch_on_startup, persist_settings};
 use crate::settings::{Settings, ThemeMode};
 
 /// The settings window's size: a sidebar plus the General pane.
-pub const DIALOG_SIZE: (f32, f32) = (648.0, 420.0);
+pub const DIALOG_SIZE: (f32, f32) = (648.0, 332.0);
 
 const SIDEBAR_WIDTH: f32 = 184.0;
 /// Below this window width the sidebar gives way to the single-pane card.
@@ -162,6 +162,7 @@ fn segment<S: 'static>(
     selected: bool,
     action: SegmentAction,
     apply: fn(&mut S, &mut Tx, SegmentAction),
+    fill: bool,
 ) -> El {
     row()
         .key(key)
@@ -169,7 +170,8 @@ fn segment<S: 'static>(
         .checked(selected)
         .label(label)
         .focusable(true)
-        .grow(1.0)
+        .grow(if fill { 1.0 } else { 0.0 })
+        .px(10.0)
         .h_full()
         .center()
         .radius(6.0)
@@ -183,17 +185,19 @@ fn segment<S: 'static>(
         )
 }
 
-fn segmented(theme: tok::Theme, track: Color, segments: Vec<El>) -> El {
+fn segmented(theme: tok::Theme, track: Color, fill: bool, segments: Vec<El>) -> El {
     let mut control = row()
         .role("radiogroup")
         .h(30.0)
-        .w_full()
         .px(3.0)
         .py(3.0)
         .gap(3.0)
         .radius(8.0)
         .fill(track)
         .border(1.0, theme.card_border);
+    if fill {
+        control = control.w_full();
+    }
     for segment in segments {
         control = control.child(segment);
     }
@@ -222,18 +226,70 @@ fn startup_switch<S: 'static>(theme: tok::Theme, dark: bool, on: bool, toggle: f
         )
 }
 
-/// A settings row's leading block: a muted icon beside the title and its description.
-fn setting_row(glyph: &'static Icon, title: &str, desc: &str, theme: tok::Theme) -> El {
+/// A settings row's leading block: a muted icon beside the title and, in the narrow
+/// layout only, its description.
+fn setting_row(glyph: &'static Icon, title: &str, desc: Option<&str>, theme: tok::Theme) -> El {
+    let label = match desc {
+        Some(desc) => col()
+            .gap(1.0)
+            .child(text(title.to_owned()).font(type_::BODY).color(theme.text))
+            .child(text(desc.to_owned()).font(type_::LABEL).color(theme.text_secondary)),
+        None => text(title.to_owned()).font(type_::BODY).color(theme.text),
+    };
     row()
         .gap(10.0)
         .center_y()
         .child(icon(glyph, 15.0).color(theme.text_secondary))
-        .child(
-            col()
-                .gap(1.0)
-                .child(text(title.to_owned()).font(type_::BODY).color(theme.text))
-                .child(text(desc.to_owned()).font(type_::LABEL).color(theme.text_secondary)),
-        )
+        .child(label)
+}
+
+fn appearance_control<S: 'static>(
+    theme: tok::Theme,
+    dark: bool,
+    settings: Settings,
+    apply: fn(&mut S, &mut Tx, SegmentAction),
+    fill: bool,
+) -> El {
+    segmented(
+        theme,
+        theme.card,
+        fill,
+        vec![
+            segment(theme, dark, ThemeMode::System.label(), "theme-system", settings.theme == ThemeMode::System, SegmentAction::Theme(ThemeMode::System), apply, fill),
+            segment(theme, dark, ThemeMode::Light.label(), "theme-light", settings.theme == ThemeMode::Light, SegmentAction::Theme(ThemeMode::Light), apply, fill),
+            segment(theme, dark, ThemeMode::Dark.label(), "theme-dark", settings.theme == ThemeMode::Dark, SegmentAction::Theme(ThemeMode::Dark), apply, fill),
+        ],
+    )
+}
+
+fn copy_control<S: 'static>(
+    theme: tok::Theme,
+    dark: bool,
+    settings: Settings,
+    apply: fn(&mut S, &mut Tx, SegmentAction),
+    fill: bool,
+) -> El {
+    segmented(
+        theme,
+        theme.card,
+        fill,
+        vec![
+            segment(theme, dark, CopyKind::Hex.label(), "copy-hex", settings.default_copy == CopyKind::Hex, SegmentAction::DefaultCopy(CopyKind::Hex), apply, fill),
+            segment(theme, dark, CopyKind::Rgb.label(), "copy-rgb", settings.default_copy == CopyKind::Rgb, SegmentAction::DefaultCopy(CopyKind::Rgb), apply, fill),
+            segment(theme, dark, CopyKind::Hsl.label(), "copy-hsl", settings.default_copy == CopyKind::Hsl, SegmentAction::DefaultCopy(CopyKind::Hsl), apply, fill),
+        ],
+    )
+}
+
+/// A wide-layout row: icon and label at the left, the control docked at the right.
+fn wide_row(glyph: &'static Icon, title: &str, theme: tok::Theme, control: El) -> El {
+    row()
+        .px(16.0)
+        .py(13.0)
+        .center_y()
+        .child(setting_row(glyph, title, None, theme))
+        .child(spacer())
+        .child(control)
 }
 
 /// A hairline between grouped rows, inset to the rows' padding.
@@ -242,72 +298,59 @@ fn hairline(theme: tok::Theme) -> El {
 }
 
 /// The grouped card of icon-led rows. Every control applies and saves immediately.
+/// The grouped card of icon-led rows. Wide: label left, control right, no descriptions.
+/// Narrow: title and description with the control stacked full-width beneath.
 fn settings_group<S: 'static>(
     theme: tok::Theme,
     dark: bool,
     settings: Settings,
     apply: fn(&mut S, &mut Tx, SegmentAction),
     toggle: fn(&mut S, &mut Tx),
+    wide: bool,
 ) -> El {
-    col()
+    let group = col()
         .w_full()
         .fill(theme.bg)
         .border(1.0, theme.card_border)
         .radius(10.0)
-        .clip_rounded(10.0)
-        .child(
-            col()
-                .px(16.0)
-                .pt(14.0)
-                .pb(10.0)
-                .child(setting_row(&APPEARANCE_ICON, "Appearance", "Light, dark, or your system", theme)),
-        )
-        .child(
-            row()
-                .px(16.0)
-                .pb(14.0)
-                .child(segmented(
-                    theme,
-                    theme.card,
-                    vec![
-                        segment(theme, dark, ThemeMode::System.label(), "theme-system", settings.theme == ThemeMode::System, SegmentAction::Theme(ThemeMode::System), apply),
-                        segment(theme, dark, ThemeMode::Light.label(), "theme-light", settings.theme == ThemeMode::Light, SegmentAction::Theme(ThemeMode::Light), apply),
-                        segment(theme, dark, ThemeMode::Dark.label(), "theme-dark", settings.theme == ThemeMode::Dark, SegmentAction::Theme(ThemeMode::Dark), apply),
-                    ],
-                )),
-        )
-        .child(hairline(theme))
-        .child(
-            row()
-                .px(16.0)
-                .py(14.0)
-                .center_y()
-                .child(setting_row(&POWER_ICON, "Launch on startup", "Start Pick Me when you log in", theme))
-                .child(spacer())
-                .child(startup_switch(theme, dark, settings.launch_on_startup, toggle)),
-        )
-        .child(hairline(theme))
-        .child(
-            col()
-                .px(16.0)
-                .pt(14.0)
-                .pb(10.0)
-                .child(setting_row(&COPY_ICON, "Default copy format", "For a pick or the copy shortcut", theme)),
-        )
-        .child(
-            row()
-                .px(16.0)
-                .pb(14.0)
-                .child(segmented(
-                    theme,
-                    theme.card,
-                    vec![
-                        segment(theme, dark, CopyKind::Hex.label(), "copy-hex", settings.default_copy == CopyKind::Hex, SegmentAction::DefaultCopy(CopyKind::Hex), apply),
-                        segment(theme, dark, CopyKind::Rgb.label(), "copy-rgb", settings.default_copy == CopyKind::Rgb, SegmentAction::DefaultCopy(CopyKind::Rgb), apply),
-                        segment(theme, dark, CopyKind::Hsl.label(), "copy-hsl", settings.default_copy == CopyKind::Hsl, SegmentAction::DefaultCopy(CopyKind::Hsl), apply),
-                    ],
-                )),
-        )
+        .clip_rounded(10.0);
+    if wide {
+        group
+            .child(wide_row(&APPEARANCE_ICON, "Appearance", theme, appearance_control(theme, dark, settings, apply, false)))
+            .child(hairline(theme))
+            .child(wide_row(&POWER_ICON, "Launch on startup", theme, startup_switch(theme, dark, settings.launch_on_startup, toggle)))
+            .child(hairline(theme))
+            .child(wide_row(&COPY_ICON, "Default copy format", theme, copy_control(theme, dark, settings, apply, false)))
+    } else {
+        group
+            .child(
+                col()
+                    .px(16.0)
+                    .pt(14.0)
+                    .pb(10.0)
+                    .child(setting_row(&APPEARANCE_ICON, "Appearance", Some("Light, dark, or your system"), theme)),
+            )
+            .child(row().px(16.0).pb(14.0).child(appearance_control(theme, dark, settings, apply, true)))
+            .child(hairline(theme))
+            .child(
+                row()
+                    .px(16.0)
+                    .py(14.0)
+                    .center_y()
+                    .child(setting_row(&POWER_ICON, "Launch on startup", Some("Start Pick Me when you log in"), theme))
+                    .child(spacer())
+                    .child(startup_switch(theme, dark, settings.launch_on_startup, toggle)),
+            )
+            .child(hairline(theme))
+            .child(
+                col()
+                    .px(16.0)
+                    .pt(14.0)
+                    .pb(10.0)
+                    .child(setting_row(&COPY_ICON, "Default copy format", Some("For a pick or the copy shortcut"), theme)),
+            )
+            .child(row().px(16.0).pb(14.0).child(copy_control(theme, dark, settings, apply, true)))
+    }
 }
 
 fn swallow<S: 'static>(_: &mut S, _: &mut Tx) {}
@@ -431,7 +474,7 @@ fn two_pane<S: 'static>(
                 .gap(16.0)
                 .child(dialog_header(theme, "General", close))
                 .child(el().h(1.0).w_full().fill(theme.separator))
-                .child(settings_group(theme, dark, settings, apply, toggle))
+                .child(settings_group(theme, dark, settings, apply, toggle, true))
                 .child(dialog_footer(theme, dark, settings_error, false, close)),
         )
         .on_background_press_tx(swallow::<S>)
@@ -467,7 +510,7 @@ fn centered<S: 'static>(
         .clip_rounded(14.0)
         .shadow(10.0, 36.0, Color::BLACK.alpha(0.45))
         .child(dialog_header(theme, "Settings", close))
-        .child(settings_group(theme, dark, settings, apply, toggle))
+        .child(settings_group(theme, dark, settings, apply, toggle, false))
         .child(dialog_footer(theme, dark, settings_error, true, close))
         .on_background_press_tx(swallow::<S>);
 
