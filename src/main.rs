@@ -12,24 +12,27 @@ mod settings;
 mod settings_dialog;
 
 use rune::{
-    App, AppSpec, Cx, DisplayTarget, El, KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions,
-    OverlayPlacement, OverlaySpec, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, el,
+    App, AppSpec, DisplayTarget, KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions,
+    OverlayPlacement, OverlaySpec, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx,
 };
 
 use crate::color::{Hsv, Rgb};
 use crate::eyedropper::Eyedropper;
 use crate::picker::{CopyKind, PANEL_SIZE, Panel};
-use crate::settings_dialog::SettingsDialog;
+use crate::settings::Settings;
 
 /// The windowless host app: it owns the tray and the global shortcut, and the two overlays do
-/// the visible work.
+/// the visible work. Its primary window is the settings window, opened on demand.
 #[derive(Default)]
 pub(crate) struct Shell {
-    panel: Option<OverlayHandle<Panel>>,
-}
-
-fn shell_view(_: &Shell, _: &mut Cx<Shell>) -> El {
-    el()
+    pub(crate) panel: Option<OverlayHandle<Panel>>,
+    /// The settings window's snapshot of the panel's settings (the panel is the source of
+    /// truth and pushes after every change).
+    pub(crate) settings: Settings,
+    pub(crate) settings_error: Option<String>,
+    pub(crate) config_home: std::path::PathBuf,
+    /// Set when the settings window last closed. Kept for tests and debugging.
+    pub(crate) done: bool,
 }
 
 fn noop(_: &mut Panel) {}
@@ -177,14 +180,21 @@ fn run(command: Option<&'static str>) {
         }
     }
 
+    // The Shell's primary window is the settings window: hidden while the app runs in the
+    // tray, opened on demand from the panel's gear button.
     let spec = AppSpec::<Shell> {
-        ..AppSpec::new("Pick Me", (1.0, 1.0), Shell::default, shell_view)
+        min_size: Some((336.0, 320.0)),
+        on_key: Some(settings_dialog::on_key),
+        ..AppSpec::new("Pick Me Settings", settings_dialog::DIALOG_SIZE, Shell::default, settings_dialog::view)
     };
     let mut app = App::new(spec)
         .windowless()
         .accessory()
         .keep_running()
+        .float_on_open()
+        .on_close(settings_dialog::on_close)
         .global_shortcut_named("ctrl+alt+c", "open-picker", "Pick a color from the screen", open_shortcut);
+    app.handle().set_color_scheme(saved.theme.color_scheme());
 
     let panel_overlay = app.overlay(
         OverlaySpec::new("panel", PANEL_SIZE, picker::view)
@@ -225,25 +235,8 @@ fn run(command: Option<&'static str>) {
     let eyedropper_for_panel = eyedropper.clone();
     panel_overlay.update(move |panel, _| panel.attach_eyedropper(eyedropper_for_panel.clone()));
 
-    let settings_dialog = app.overlay(
-        OverlaySpec::new("settings-dialog", settings_dialog::DIALOG_SIZE, settings_dialog::view)
-            .options(OverlayOptions {
-                placement: Some(OverlayPlacement::FullScreen),
-                display: DisplayTarget::UnderPointer,
-                input: OverlayInput::All,
-                keys: KeyPolicy::OnDemand,
-                prewarm: true,
-                exclude_from_capture: true,
-                ..Default::default()
-            })
-            .on_key(settings_dialog::on_key)
-            .poll(settings_dialog::poll),
-        SettingsDialog::new(panel_overlay.clone()),
-    );
-    let settings_dialog_state = settings_dialog.clone();
-    settings_dialog.update(move |state, _| state.set_handle(settings_dialog_state.clone()));
-    let settings_dialog_for_panel = settings_dialog.clone();
-    panel_overlay.update(move |panel, _| panel.attach_settings_overlay(settings_dialog_for_panel.clone()));
+    let shell_for_panel = app.handle();
+    panel_overlay.update(move |panel, _| panel.attach_shell_handle(shell_for_panel.clone()));
 
     let shell_panel = panel_overlay.clone();
     app.handle().update(move |shell, _| shell.panel = Some(shell_panel.clone()));

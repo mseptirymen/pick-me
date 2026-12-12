@@ -1,20 +1,18 @@
-//! The settings dialog: a separate overlay floating over a transparent backdrop while the
-//! picker is hidden, like a window over the undimmed desktop. The panel stays the source
-//! of truth for the settings — every choice here is
-//! forwarded to it (which persists it and pushes the result back) — so cancelling out of the
-//! dialog never loses a change, and the tray and the pick copy always see the same values.
-
-use std::path::PathBuf;
+//! The settings window: the app's primary window, opened on demand over the undimmed
+//! desktop while the picker is hidden (the pattern Hex uses for its settings window).
+//!
+//! The panel stays the source of truth for the settings — every choice here is forwarded
+//! to it (which persists it and pushes the result back) — so closing the window by any
+//! route never loses a change, and the tray and the pick copy always see the same values.
 
 use rune::tok::{self, type_};
-use rune::{
-    Color, Cx, El, Icon, Key, KeyEvent, OverlayHandle, Tx, col, el, icon, row, spacer, text,
-};
+use rune::{Color, Cx, El, Icon, Key, KeyEvent, Tx, col, el, icon, row, spacer, text};
 
-use crate::picker::{CopyKind, Panel, apply_launch_on_startup, persist_settings};
+use crate::Shell;
+use crate::picker::{CopyKind, apply_launch_on_startup, persist_settings};
 use crate::settings::{Settings, ThemeMode};
 
-/// The dialog card's size on a large display. Smaller windows clip it to fit.
+/// The settings window's size.
 pub const DIALOG_SIZE: (f32, f32) = (400.0, 400.0);
 
 static APPEARANCE_ICON: Icon = Icon {
@@ -41,86 +39,22 @@ static CLOSE_ICON: Icon = Icon {
     body: r#"<path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
 
-/// A choice made in a segmented control, dispatched to whichever state hosts the dialog.
+/// A choice made in a segmented control, dispatched to whichever state hosts the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SegmentAction {
     Theme(ThemeMode),
     DefaultCopy(CopyKind),
 }
 
-pub struct SettingsDialog {
-    pub settings: Settings,
-    pub settings_error: Option<String>,
-    config_home: PathBuf,
-    panel: Option<OverlayHandle<Panel>>,
-    handle: Option<OverlayHandle<SettingsDialog>>,
-    reassert_keys: bool,
-    /// Set when the dialog was last closed. Kept for tests and debugging, like the
-    /// eyedropper's last pick.
-    pub done: bool,
-}
-
-impl SettingsDialog {
-    pub fn new(panel: OverlayHandle<Panel>) -> Self {
-        Self { panel: Some(panel), ..Self::preview() }
-    }
-
-    /// A handle-free instance for tests. Choices then apply locally (and persist under
-    /// `config_home`) instead of forwarding to a panel.
-    pub fn preview() -> Self {
-        Self {
-            settings: Settings::default(),
-            settings_error: None,
-            config_home: crate::desktop::config_home(),
-            panel: None,
-            handle: None,
-            reassert_keys: false,
-            done: false,
-        }
-    }
-
-    pub fn set_handle(&mut self, handle: OverlayHandle<SettingsDialog>) {
-        self.handle = Some(handle);
-    }
-
-    #[cfg(test)]
-    pub fn set_config_home(&mut self, config_home: PathBuf) {
-        self.config_home = config_home;
-    }
-
-    /// Take the panel's current settings as the dialog's snapshot (and after every change
-    /// the panel persists).
-    pub fn sync(&mut self, settings: Settings, settings_error: Option<String>) {
+impl Shell {
+    /// Take the panel's current settings as the window's snapshot (sent on open and after
+    /// every change the panel persists).
+    pub(crate) fn sync_settings(&mut self, settings: Settings, settings_error: Option<String>) {
         self.settings = settings;
         self.settings_error = settings_error;
     }
 
-    /// Show the dialog with the panel's settings. The panel hides itself before asking.
-    pub fn begin(&mut self, settings: Settings, settings_error: Option<String>, tx: &mut Tx) {
-        self.sync(settings, settings_error);
-        self.done = false;
-        if let Some(handle) = &self.handle {
-            handle.show();
-            handle.request_keys();
-        }
-        self.reassert_keys = true;
-        tx.wake_after(std::time::Duration::from_millis(150));
-    }
-
-    /// Close the dialog and return to the picker, which reclaims the keys.
-    pub fn finish(&mut self) {
-        self.done = true;
-        if let Some(handle) = &self.handle {
-            handle.release_keys();
-            handle.hide();
-        }
-        if let Some(panel) = &self.panel {
-            let panel = panel.clone();
-            panel.update(|panel, tx| panel.show(tx));
-        }
-    }
-
-    pub fn set_theme(&mut self, theme: ThemeMode) {
+    fn set_theme(&mut self, theme: ThemeMode) {
         match &self.panel {
             Some(panel) => {
                 let panel = panel.clone();
@@ -133,7 +67,7 @@ impl SettingsDialog {
         }
     }
 
-    pub fn set_default_copy(&mut self, kind: CopyKind) {
+    fn set_default_copy(&mut self, kind: CopyKind) {
         match &self.panel {
             Some(panel) => {
                 let panel = panel.clone();
@@ -146,62 +80,67 @@ impl SettingsDialog {
         }
     }
 
-    pub fn set_launch_on_startup(&mut self, enabled: bool) {
+    fn set_launch_on_startup(&mut self, enabled: bool) {
         match &self.panel {
             Some(panel) => {
                 let panel = panel.clone();
                 panel.update(move |panel, _| panel.set_launch_on_startup(enabled));
             }
             None => {
-                apply_launch_on_startup(
-                    &mut self.settings,
-                    &mut self.settings_error,
-                    &self.config_home,
-                    enabled,
-                );
+                apply_launch_on_startup(&mut self.settings, &mut self.settings_error, &self.config_home, enabled);
             }
         }
     }
-
-    pub fn toggle_launch_on_startup(&mut self) {
-        let next = !self.settings.launch_on_startup;
-        self.set_launch_on_startup(next);
-    }
 }
 
-fn dialog_segment_action(dialog: &mut SettingsDialog, _tx: &mut Tx, action: SegmentAction) {
+fn shell_segment_action(shell: &mut Shell, _tx: &mut Tx, action: SegmentAction) {
     match action {
-        SegmentAction::Theme(mode) => dialog.set_theme(mode),
-        SegmentAction::DefaultCopy(kind) => dialog.set_default_copy(kind),
+        SegmentAction::Theme(mode) => shell.set_theme(mode),
+        SegmentAction::DefaultCopy(kind) => shell.set_default_copy(kind),
     }
 }
 
-fn dialog_toggle_launch(dialog: &mut SettingsDialog, _tx: &mut Tx) {
-    dialog.toggle_launch_on_startup();
+fn shell_toggle_launch(shell: &mut Shell, _tx: &mut Tx) {
+    let next = !shell.settings.launch_on_startup;
+    shell.set_launch_on_startup(next);
 }
 
-fn dialog_close(dialog: &mut SettingsDialog, _tx: &mut Tx) {
-    dialog.finish();
+fn shell_close(shell: &mut Shell, tx: &mut Tx) {
+    shell.done = true;
+    tx.close_window();
 }
 
-pub fn on_key(dialog: &mut SettingsDialog, event: &KeyEvent, _tx: &mut Tx) -> bool {
+pub fn on_key(shell: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
     match event.key {
         Key::Escape => {
-            dialog.finish();
+            shell_close(shell, tx);
             true
         }
         _ => false,
     }
 }
 
-pub fn poll(dialog: &mut SettingsDialog, _time: f64, _tx: &mut Tx) -> bool {
-    if dialog.reassert_keys {
-        dialog.reassert_keys = false;
-        if let Some(handle) = &dialog.handle {
-            handle.request_keys();
-        }
+/// Every close route (the window's ×, Done, Escape) lands here: return to the picker.
+pub fn on_close(shell: &mut Shell, _tx: &mut Tx) {
+    shell.done = true;
+    if let Some(panel) = &shell.panel {
+        let panel = panel.clone();
+        panel.update(|panel, tx| panel.show(tx));
     }
-    false
+}
+
+pub fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
+    let dark = shell.settings.theme.is_dark(cx.system_dark());
+    root(
+        cx,
+        tok::theme(dark),
+        dark,
+        shell.settings,
+        &shell.settings_error,
+        shell_segment_action,
+        shell_toggle_launch,
+        shell_close,
+    )
 }
 
 /// One option in a segmented control.
@@ -252,12 +191,7 @@ fn segmented(theme: tok::Theme, track: Color, segments: Vec<El>) -> El {
 }
 
 /// The launch-on-startup switch: a sliding knob on an accent track when on.
-fn startup_switch<S: 'static>(
-    theme: tok::Theme,
-    dark: bool,
-    on: bool,
-    toggle: fn(&mut S, &mut Tx),
-) -> El {
+fn startup_switch<S: 'static>(theme: tok::Theme, dark: bool, on: bool, toggle: fn(&mut S, &mut Tx)) -> El {
     el()
         .key("launch-on-startup")
         .role("switch")
@@ -368,10 +302,10 @@ fn settings_group<S: 'static>(
 
 fn swallow<S: 'static>(_: &mut S, _: &mut Tx) {}
 
-/// The dialog over its transparent backdrop: a centered card clipped to the window. No
-/// dimming — the desktop stays bright around the card, and a click outside it still
-/// closes. Generic over the host state so the headless preview can render the same
-/// dialog from the panel.
+/// The window content: a centered card over a transparent backdrop (the window's own
+/// margins when enlarged). No dimming — the desktop stays bright around the card, and a
+/// click outside it still closes. Generic over the host state so the headless preview can
+/// render the same window from the panel.
 pub(crate) fn root<S: 'static>(
     cx: &mut Cx<S>,
     theme: tok::Theme,
@@ -458,24 +392,11 @@ pub(crate) fn root<S: 'static>(
         .child(card.absolute(x, y))
 }
 
-pub fn view(dialog: &SettingsDialog, cx: &mut Cx<SettingsDialog>) -> El {
-    let dark = dialog.settings.theme.is_dark(cx.system_dark());
-    root(
-        cx,
-        tok::theme(dark),
-        dark,
-        dialog.settings,
-        &dialog.settings_error,
-        dialog_segment_action,
-        dialog_toggle_launch,
-        dialog_close,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use rune::{Env, Runtime};
+    use std::path::PathBuf;
 
     fn temp_config_home(tag: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
@@ -485,17 +406,17 @@ mod tests {
         std::env::temp_dir().join(format!("pick-me-dialog-{tag}-{}-{nanos}", std::process::id()))
     }
 
-    fn dialog_with_config_home(tag: &str) -> SettingsDialog {
-        let mut dialog = SettingsDialog::preview();
-        dialog.set_config_home(temp_config_home(tag));
-        dialog
+    fn shell_with_config_home(tag: &str) -> Shell {
+        let mut shell = Shell::default();
+        shell.config_home = temp_config_home(tag);
+        shell
     }
 
-    fn rect(runtime: &Runtime<SettingsDialog>, key: &str) -> [f32; 4] {
+    fn rect(runtime: &Runtime<Shell>, key: &str) -> [f32; 4] {
         runtime.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).0
     }
 
-    fn click(runtime: &mut Runtime<SettingsDialog>, key: &str) {
+    fn click(runtime: &mut Runtime<Shell>, key: &str) {
         let [x, y, w, h] = rect(runtime, key);
         runtime.pointer_down(x + w * 0.5, y + h * 0.5);
         runtime.pointer_up(x + w * 0.5, y + h * 0.5);
@@ -509,9 +430,9 @@ mod tests {
     #[test]
     fn choosing_a_theme_applies_and_persists_it() {
         let config_home = temp_config_home("theme");
-        let mut dialog = SettingsDialog::preview();
-        dialog.set_config_home(config_home.clone());
-        let mut runtime = Runtime::new(dialog, view, DIALOG_SIZE, Env::new(false, 2.0));
+        let mut shell = Shell::default();
+        shell.config_home = config_home.clone();
+        let mut runtime = Runtime::new(shell, view, DIALOG_SIZE, Env::new(false, 2.0));
         runtime.frame(0.0);
         click(&mut runtime, "theme-dark");
         assert_eq!(runtime.state.settings.theme, ThemeMode::Dark);
@@ -522,9 +443,9 @@ mod tests {
     #[test]
     fn choosing_a_default_copy_format_updates_the_snapshot_and_the_file() {
         let config_home = temp_config_home("copy-format");
-        let mut dialog = SettingsDialog::preview();
-        dialog.set_config_home(config_home.clone());
-        let mut runtime = Runtime::new(dialog, view, DIALOG_SIZE, Env::new(true, 2.0));
+        let mut shell = Shell::default();
+        shell.config_home = config_home.clone();
+        let mut runtime = Runtime::new(shell, view, DIALOG_SIZE, Env::new(true, 2.0));
         runtime.frame(0.0);
         click(&mut runtime, "copy-hsl");
         assert_eq!(runtime.state.settings.default_copy, CopyKind::Hsl);
@@ -535,9 +456,9 @@ mod tests {
     #[test]
     fn the_launch_switch_writes_and_removes_the_autostart_entry() {
         let config_home = temp_config_home("launch");
-        let mut dialog = SettingsDialog::preview();
-        dialog.set_config_home(config_home.clone());
-        let mut runtime = Runtime::new(dialog, view, DIALOG_SIZE, Env::new(true, 2.0));
+        let mut shell = Shell::default();
+        shell.config_home = config_home.clone();
+        let mut runtime = Runtime::new(shell, view, DIALOG_SIZE, Env::new(true, 2.0));
         runtime.frame(0.0);
         click(&mut runtime, "launch-on-startup");
         assert!(runtime.state.settings.launch_on_startup, "the switch turns on");
@@ -554,55 +475,59 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("mkdir");
         let blocker = dir.join("blocker");
         std::fs::write(&blocker, "not a directory").expect("write blocker");
-        let mut dialog = dialog_with_config_home("unused");
-        dialog.set_config_home(blocker);
-        dialog.set_theme(ThemeMode::Dark);
-        assert_eq!(dialog.settings.theme, ThemeMode::Dark, "the theme applies in memory");
-        assert!(dialog.settings_error.is_some(), "the failure is surfaced: {:?}", dialog.settings_error);
+        let mut shell = shell_with_config_home("unused");
+        shell.config_home = blocker;
+        let mut runtime = Runtime::new(shell, view, DIALOG_SIZE, Env::new(false, 2.0));
+        runtime.frame(0.0);
+        click(&mut runtime, "theme-dark");
+        assert_eq!(runtime.state.settings.theme, ThemeMode::Dark, "the theme applies in memory");
+        assert!(runtime.state.settings_error.is_some(), "the failure is surfaced: {:?}", runtime.state.settings_error);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn escape_closes_the_dialog() {
-        let mut runtime =
-            Runtime::new(SettingsDialog::preview(), view, DIALOG_SIZE, Env::new(true, 2.0));
+    fn escape_closes_the_window() {
+        let mut runtime = Runtime::new(Shell::default(), view, DIALOG_SIZE, Env::new(true, 2.0));
         runtime.frame(0.0);
         let mut handled = false;
-        runtime.update(|dialog, tx| {
-            handled = on_key(dialog, &escape_event(), tx);
+        runtime.update(|shell, tx| {
+            handled = on_key(shell, &escape_event(), tx);
         });
         assert!(handled, "Escape is consumed");
-        assert!(runtime.state.done, "Escape closes the dialog");
+        assert!(runtime.state.done, "Escape closes the window");
     }
 
     #[test]
-    fn the_done_button_closes_the_dialog() {
-        let mut runtime =
-            Runtime::new(SettingsDialog::preview(), view, DIALOG_SIZE, Env::new(true, 2.0));
+    fn the_done_button_closes_the_window() {
+        let mut runtime = Runtime::new(Shell::default(), view, DIALOG_SIZE, Env::new(true, 2.0));
         runtime.frame(0.0);
         click(&mut runtime, "settings-done");
-        assert!(runtime.state.done, "Done closes the dialog");
+        assert!(runtime.state.done, "Done closes the window");
     }
 
     #[test]
-    fn a_click_on_the_backdrop_closes_the_dialog() {
+    fn a_click_on_the_backdrop_closes_the_window() {
         // A window larger than the card, as live: the card centres at (200, 100).
-        let mut runtime =
-            Runtime::new(SettingsDialog::preview(), view, (800.0, 600.0), Env::new(true, 2.0));
+        let mut runtime = Runtime::new(Shell::default(), view, (800.0, 600.0), Env::new(true, 2.0));
         runtime.frame(0.0);
         runtime.pointer_down(10.0, 10.0);
         runtime.pointer_up(10.0, 10.0);
         runtime.frame(0.0);
-        assert!(runtime.state.done, "a press outside the card closes the dialog");
+        assert!(runtime.state.done, "a press outside the card closes the window");
     }
 
     #[test]
-    fn begin_takes_a_snapshot_of_the_panels_settings() {
-        let mut runtime =
-            Runtime::new(SettingsDialog::preview(), view, DIALOG_SIZE, Env::new(true, 2.0));
+    fn syncing_takes_the_panels_snapshot() {
+        let mut runtime = Runtime::new(Shell::default(), view, DIALOG_SIZE, Env::new(true, 2.0));
         let saved = Settings { theme: ThemeMode::Light, default_copy: CopyKind::Rgb, launch_on_startup: true };
-        runtime.update(|dialog, tx| dialog.begin(saved, None, tx));
+        runtime.update(|shell, _tx| shell.sync_settings(saved, None));
         assert_eq!(runtime.state.settings, saved);
-        assert!(!runtime.state.done, "beginning reopens a closed dialog");
+    }
+
+    #[test]
+    fn closing_marks_the_window_done() {
+        let mut runtime = Runtime::new(Shell::default(), view, DIALOG_SIZE, Env::new(true, 2.0));
+        runtime.update(|shell, tx| on_close(shell, tx));
+        assert!(runtime.state.done, "on_close runs for every close route");
     }
 }

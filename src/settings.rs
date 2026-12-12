@@ -35,6 +35,16 @@ impl ThemeMode {
         }
     }
 
+    /// The native color scheme to ask the platform for: drives the settings window's
+    /// titlebar so it stays readable when the theme is pinned.
+    pub fn color_scheme(self) -> rune::ColorScheme {
+        match self {
+            Self::System => rune::ColorScheme::System,
+            Self::Light => rune::ColorScheme::Light,
+            Self::Dark => rune::ColorScheme::Dark,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::System => "System",

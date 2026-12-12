@@ -8,15 +8,16 @@ use std::time::{Duration, Instant};
 
 use rune::tok::{self, type_};
 use rune::{
-    Color, Cx, Drag, El, Icon, Key, KeyEvent, OverlayHandle, TextEdit, Tx, col, el, icon, row,
-    spacer, text, text_input,
+    AppHandle, Color, Cx, Drag, El, Icon, Key, KeyEvent, OverlayHandle, TextEdit, Tx, col, el, icon,
+    row, spacer, text, text_input,
 };
 
 use crate::capture;
 use crate::color::{Hsv, Rgb};
 use crate::eyedropper::Eyedropper;
+use crate::Shell;
 use crate::settings::{Settings, ThemeMode};
-use crate::settings_dialog::{SegmentAction, SettingsDialog};
+use crate::settings_dialog::SegmentAction;
 
 pub const PANEL_SIZE: (f32, f32) = (320.0, 448.0);
 const INNER_WIDTH: f32 = PANEL_SIZE.0 - 28.0;
@@ -33,10 +34,11 @@ static EYEDROPPER_ICON: Icon = Icon {
     body: r#"<path d="M19.4 3.6a2.1 2.1 0 0 0-3 0l-2.1 2.1-1.5-1.5-1.5 1.5 1.5 1.5-7.6 7.6L4 19l1.1 1 4.2-1.2 7.6-7.6 1.5 1.5 1.5-1.5-1.5-1.5 2.1-2.1a2.1 2.1 0 0 0 0-3Z" fill="currentColor"/>"#,
 };
 
+/// Three sliders: the cog's teeth mush together at button size, sliders stay legible.
 static GEAR_ICON: Icon = Icon {
-    name: "settings-gear",
+    name: "settings-sliders",
     view: 24.0,
-    body: r#"<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0-.73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/>"#,
+    body: r#"<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,12 +92,12 @@ pub struct Panel {
     pub notice: Option<String>,
     pub picking: bool,
     pub settings: Settings,
-    /// Preview only: render the settings dialog in the preview window. Live, the dialog is
-    /// a separate overlay and this stays false.
+    /// Preview only: render the settings window in the preview window. Live, settings are
+    /// the Shell's primary window and this stays false.
     pub show_settings: bool,
     /// Why the last settings change could not be saved, shown in the settings footer.
     pub settings_error: Option<String>,
-    settings_overlay: Option<OverlayHandle<SettingsDialog>>,
+    shell_handle: Option<AppHandle<Shell>>,
     /// The XDG config home settings and the autostart entry live under. Injected so tests
     /// never touch the real config.
     config_home: PathBuf,
@@ -129,7 +131,7 @@ impl Default for Panel {
             settings: Settings::default(),
             show_settings: false,
             settings_error: None,
-            settings_overlay: None,
+            shell_handle: None,
             config_home: crate::desktop::config_home(),
             visible: false,
             reassert_keys: false,
@@ -188,26 +190,28 @@ impl Panel {
         self.eyedropper = Some(overlay);
     }
 
-    pub fn attach_settings_overlay(&mut self, overlay: OverlayHandle<SettingsDialog>) {
-        self.settings_overlay = Some(overlay);
+    pub fn attach_shell_handle(&mut self, handle: AppHandle<Shell>) {
+        self.shell_handle = Some(handle);
     }
 
-    /// Hide the picker and open the settings dialog with a snapshot of the settings.
+    /// Hide the picker and open the settings window with a snapshot of the settings.
     pub fn open_settings(&mut self) {
-        let Some(dialog) = self.settings_overlay.clone() else { return };
-        let settings = self.settings;
-        let settings_error = self.settings_error.clone();
         self.hide();
-        dialog.update(move |dialog, tx| dialog.begin(settings, settings_error, tx));
-    }
-
-    /// Push the current settings to the dialog, if it is attached. Called after every change
-    /// the panel persists, so the dialog never shows a stale snapshot.
-    fn push_settings_to_dialog(&self) {
-        if let Some(dialog) = &self.settings_overlay {
+        if let Some(shell) = &self.shell_handle {
             let settings = self.settings;
             let settings_error = self.settings_error.clone();
-            dialog.update(move |dialog, _| dialog.sync(settings, settings_error));
+            shell.update(move |shell, _| shell.sync_settings(settings, settings_error));
+            shell.open();
+        }
+    }
+
+    /// Push the current settings to the settings window, if it is attached. Called after
+    /// every change the panel persists, so the window never shows a stale snapshot.
+    fn push_settings_to_shell(&self) {
+        if let Some(shell) = &self.shell_handle {
+            let settings = self.settings;
+            let settings_error = self.settings_error.clone();
+            shell.update(move |shell, _| shell.sync_settings(settings, settings_error));
         }
     }
 
@@ -394,6 +398,10 @@ impl Panel {
     pub fn set_theme(&mut self, theme: ThemeMode) {
         self.settings.theme = theme;
         self.persist();
+        // Keep the settings window's native chrome on the same theme.
+        if let Some(shell) = &self.shell_handle {
+            shell.set_color_scheme(theme.color_scheme());
+        }
     }
 
     /// Apply the default copy format and save it.
@@ -408,13 +416,13 @@ impl Panel {
         if apply_launch_on_startup(&mut self.settings, &mut self.settings_error, &self.config_home, enabled) {
             self.persist();
         } else {
-            self.push_settings_to_dialog();
+            self.push_settings_to_shell();
         }
     }
 
     fn persist(&mut self) {
         persist_settings(&self.settings, &mut self.settings_error, &self.config_home);
-        self.push_settings_to_dialog();
+        self.push_settings_to_shell();
     }
 
     pub fn copy(&mut self, kind: CopyKind, tx: &mut Tx) {
@@ -817,18 +825,9 @@ mod tests {
             OverlaySpec::new("eyedropper", (800.0, 600.0), crate::eyedropper::view),
             Eyedropper::preview(),
         );
-        let settings_overlay = app.overlay(
-            OverlaySpec::new(
-                "settings-dialog",
-                crate::settings_dialog::DIALOG_SIZE,
-                crate::settings_dialog::view,
-            ),
-            crate::settings_dialog::SettingsDialog::new(panel_overlay.clone()),
-        );
         let mut panel = panel;
         panel.set_handle(panel_overlay);
         panel.attach_eyedropper(eyedropper_overlay);
-        panel.attach_settings_overlay(settings_overlay);
         let runtime = Runtime::new(panel, view, PANEL_SIZE, Env::new(true, 2.0));
         (app, runtime)
     }
@@ -1046,13 +1045,15 @@ mod tests {
     }
 
     #[test]
-    fn the_gear_button_hides_the_picker_and_opens_the_settings_dialog() {
+    fn the_gear_button_hides_the_picker_to_open_the_settings_window() {
+        // No Shell attached here: hiding is the panel's half of opening the window (the
+        // Shell's open is exercised live; its snapshot sync has its own tests).
         let mut panel = state();
         panel.visible = true;
-        let (_app, mut runtime) = runtime_with_overlays(panel);
+        let mut runtime = Runtime::new(panel, view, PANEL_SIZE, Env::new(true, 2.0));
         runtime.frame(0.0);
         click(&mut runtime, "settings-button");
-        assert!(!runtime.state.visible, "the gear hides the picker behind the dialog");
+        assert!(!runtime.state.visible, "the gear hides the picker behind the settings window");
     }
 
 
