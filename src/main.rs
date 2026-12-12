@@ -13,8 +13,7 @@ mod settings_dialog;
 
 use rune::{
     App, AppSpec, DisplayTarget, KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions,
-    OverlayPlacement, OverlaySpec, PopupMenuRequest, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec,
-    Tx,
+    OverlayPlacement, OverlaySpec, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx,
 };
 
 use crate::color::{Hsv, Rgb};
@@ -31,8 +30,8 @@ pub(crate) struct Shell {
     /// truth and pushes after every change).
     pub(crate) settings: Settings,
     pub(crate) settings_error: Option<String>,
-    /// The open dropdown menu, delivered by `App::on_popup_menu` on Linux.
-    pub(crate) open_menu: Option<PopupMenuRequest>,
+    /// Which dropdown is open in the settings window, if any.
+    pub(crate) open_menu: Option<settings_dialog::MenuKind>,
     pub(crate) config_home: std::path::PathBuf,
     /// Set when the settings window last closed. Kept for tests and debugging.
     pub(crate) done: bool,
@@ -195,7 +194,6 @@ fn run(command: Option<&'static str>) {
         .accessory()
         .keep_running()
         .float_on_open()
-        .on_popup_menu(settings_dialog::shell_on_popup_menu)
         .on_close(settings_dialog::on_close)
         .global_shortcut_named("ctrl+alt+c", "open-picker", "Pick a color from the screen", open_shortcut);
     app.handle().set_color_scheme(saved.theme.color_scheme());

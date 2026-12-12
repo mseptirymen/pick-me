@@ -6,17 +6,15 @@
 //! route never loses a change, and the tray and the pick copy always see the same values.
 
 use rune::tok::{self, type_};
-use rune::{
-    Color, Cx, El, Icon, Key, KeyEvent, PopupEntry, PopupMenu, PopupMenuRequest, Tx, col, el, icon,
-    row, spacer, text,
-};
+use rune::{Color, Cx, El, Icon, Key, KeyEvent, Tx, col, el, icon, row, spacer, text};
+use rune_kit::{Kit, Select, SelectAppearance, Switch};
 
 use crate::Shell;
 use crate::picker::{CopyKind, apply_launch_on_startup, persist_settings};
 use crate::settings::{Settings, ThemeMode};
 
 /// The settings window's size: a sidebar plus the General pane.
-pub const DIALOG_SIZE: (f32, f32) = (648.0, 284.0);
+pub const DIALOG_SIZE: (f32, f32) = (648.0, 272.0);
 
 const SIDEBAR_WIDTH: f32 = 184.0;
 /// Below this window width the sidebar gives way to the single-pane card.
@@ -44,18 +42,6 @@ static SLIDERS_ICON: Icon = Icon {
     name: "settings-nav-sliders",
     view: 24.0,
     body: r#"<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
-};
-
-static CHEVRON_DOWN_ICON: Icon = Icon {
-    name: "settings-chevron-down",
-    view: 24.0,
-    body: r#"<path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-
-static CHECK_ICON: Icon = Icon {
-    name: "settings-check",
-    view: 24.0,
-    body: r#"<path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
 static CLOSE_ICON: Icon = Icon {
@@ -135,31 +121,18 @@ fn shell_close(shell: &mut Shell, tx: &mut Tx) {
     tx.close_window();
 }
 
-/// Deliver a dropdown request: the window draws it from `open_menu`.
-pub fn shell_on_popup_menu(shell: &mut Shell, request: PopupMenuRequest, _tx: &mut Tx) {
-    shell.open_menu = Some(request);
+fn shell_toggle_menu(shell: &mut Shell, _tx: &mut Tx, kind: MenuKind) {
+    shell.open_menu = if shell.open_menu == Some(kind) { None } else { Some(kind) };
 }
 
-fn shell_resolve_menu(shell: &mut Shell, tx: &mut Tx, id: Option<&str>) {
+fn shell_close_menu(shell: &mut Shell) {
     shell.open_menu = None;
-    tx.resolve_popup_menu(id);
-}
-
-fn shell_menu_picked(shell: &mut Shell, tx: &mut Tx, action: Option<SegmentAction>) {
-    shell.open_menu = None;
-    if let Some(action) = action {
-        shell_segment_action(shell, tx, action);
-    }
 }
 
 pub fn on_key(shell: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
     match event.key {
         Key::Escape => {
-            if shell.open_menu.is_some() {
-                shell_resolve_menu(shell, tx, None);
-            } else {
-                shell_close(shell, tx);
-            }
+            shell_close(shell, tx);
             true
         }
         _ => false,
@@ -183,34 +156,24 @@ pub fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
         dark,
         shell.settings,
         &shell.settings_error,
-        shell.open_menu.as_ref(),
-        shell_resolve_menu,
-        shell_menu_picked,
+        shell.open_menu,
+        shell_segment_action,
+        shell_toggle_menu,
+        shell_close_menu,
         shell_toggle_launch,
         shell_close,
     )
 }
 
-/// The launch-on-startup switch: a sliding knob on an accent track when on.
-fn startup_switch<S: 'static>(theme: tok::Theme, dark: bool, on: bool, toggle: fn(&mut S, &mut Tx)) -> El {
-    el()
-        .key("launch-on-startup")
-        .role("switch")
-        .checked(on)
+/// The launch-on-startup switch: rune-kit's web-style switch.
+fn startup_switch<S: 'static>(kit: &Kit, on: bool, toggle: fn(&mut S, &mut Tx)) -> El {
+    Switch::new(on)
+        .web()
         .label("Launch on startup")
-        .focusable(true)
-        .size(40.0, 22.0)
-        .radius(11.0)
-        .fill(if on { tok::accent(0, dark) } else { theme.control_off })
-        .on_press_tx(move |state: &mut S, tx| toggle(state, tx))
-        .child(
-            el()
-                .absolute(if on { 20.0 } else { 2.0 }, 2.0)
-                .size(18.0, 18.0)
-                .radius(9.0)
-                .fill(Color::WHITE)
-                .shadow(0.0, 1.0, Color::BLACK.alpha(0.25)),
-        )
+        .hide_label()
+        .on_toggle_tx(move |state: &mut S, tx: &mut Tx| toggle(state, tx))
+        .build(kit)
+        .key("launch-on-startup")
 }
 
 /// A settings row's leading block: a muted icon beside the title and, in the narrow
@@ -230,188 +193,119 @@ fn setting_row(glyph: &'static Icon, title: &str, desc: Option<&str>, theme: tok
         .child(label)
 }
 
-/// Which dropdown is open, for mapping a picked id back to an action.
-#[derive(Clone, Copy)]
-enum MenuKind {
+/// Which dropdown is open, for mapping a picked label back to an action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MenuKind {
     Theme,
     Copy,
 }
 
-fn action_for(kind: MenuKind, id: &str) -> Option<SegmentAction> {
+fn action_for_label(kind: MenuKind, label: &str) -> Option<SegmentAction> {
     match kind {
-        MenuKind::Theme => ThemeMode::from_key(id).map(SegmentAction::Theme),
-        MenuKind::Copy => CopyKind::from_key(id).map(SegmentAction::DefaultCopy),
+        MenuKind::Theme => [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark]
+            .iter()
+            .find(|mode| mode.label() == label)
+            .map(|mode| SegmentAction::Theme(*mode)),
+        MenuKind::Copy => [CopyKind::Hex, CopyKind::Rgb, CopyKind::Hsl]
+            .iter()
+            .find(|kind| kind.label() == label)
+            .map(|kind| SegmentAction::DefaultCopy(*kind)),
     }
 }
 
-/// A value-and-chevron dropdown button. The menu itself is drawn by `menu_view` from the
-/// request Rune's fallback delivers; a pick lands in `picked` via the popup callback.
+/// A kit select: value and chevron at the right of its row, opening a listbox into
+/// `layer`. Wide uses the borderless inline look; narrow the field look.
 fn dropdown<S: 'static>(
-    theme: tok::Theme,
+    kit: &Kit,
+    layer: &mut Vec<El>,
     key: &'static str,
-    label: String,
-    value: &'static str,
-    options: Vec<(String, String)>,
-    selected: String,
+    title: &'static str,
+    options: &[&'static str],
+    current: &'static str,
+    open: bool,
     kind: MenuKind,
-    picked: fn(&mut S, &mut Tx, Option<SegmentAction>),
+    apply: fn(&mut S, &mut Tx, SegmentAction),
+    toggle_menu: fn(&mut S, &mut Tx, MenuKind),
+    close_menu: fn(&mut S),
     full: bool,
+    field_width: f32,
 ) -> El {
-    let mut trigger = row()
-        .key(key)
-        .role("button")
-        .label(label)
-        .focusable(true)
-        .h(if full { 34.0 } else { 30.0 })
-        .gap(4.0)
-        .center_y()
-        .hover(theme.hover)
-        .on_press_tx(move |_state: &mut S, tx: &mut Tx| {
-            let menu = PopupMenu::picker(options.clone(), &selected);
-            tx.popup_menu(menu, key, move |state: &mut S, picked_id: Option<&str>, tx: &mut Tx| {
-                let action = picked_id.and_then(|id| action_for(kind, id));
-                picked(state, tx, action);
-            });
-        })
-        .child(text(value.to_owned()).font(type_::BODY).color(theme.text));
+    let mut select = Select::new(key, options)
+        .appearance(if full { SelectAppearance::Field } else { SelectAppearance::Inline })
+        .current(Some(current))
+        .placeholder(title)
+        .open(open)
+        .on_toggle_tx(move |state: &mut S, tx: &mut Tx| toggle_menu(state, tx, kind))
+        .on_close(move |state: &mut S| close_menu(state))
+        .on_choose(move |state: &mut S, value: &str, tx: &mut Tx| {
+            close_menu(state);
+            if let Some(action) = action_for_label(kind, value) {
+                apply(state, tx, action);
+            }
+        });
     if full {
-        trigger = trigger
-            .w_full()
-            .px(12.0)
-            .radius(8.0)
-            .fill(theme.bg)
-            .border(1.0, theme.card_border)
-            .child(spacer());
-    } else {
-        trigger = trigger.px(10.0).radius(7.0);
+        select = select.width(field_width);
     }
-    trigger.child(icon(&CHEVRON_DOWN_ICON, 14.0).color(theme.text_secondary))
+    select.build(kit, layer)
 }
+
+const THEME_OPTIONS: [&str; 3] = ["System", "Light", "Dark"];
+const COPY_OPTIONS: [&str; 3] = ["HEX", "RGB", "HSL"];
 
 fn appearance_dropdown<S: 'static>(
-    theme: tok::Theme,
+    kit: &Kit,
+    layer: &mut Vec<El>,
     settings: Settings,
-    picked: fn(&mut S, &mut Tx, Option<SegmentAction>),
+    open: bool,
+    apply: fn(&mut S, &mut Tx, SegmentAction),
+    toggle_menu: fn(&mut S, &mut Tx, MenuKind),
+    close_menu: fn(&mut S),
     full: bool,
+    field_width: f32,
 ) -> El {
-    let options = [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark]
-        .iter()
-        .map(|mode| (mode.key().to_owned(), mode.label().to_owned()))
-        .collect();
     dropdown(
-        theme,
+        kit,
+        layer,
         "theme-menu",
-        format!("Appearance: {}", settings.theme.label()),
+        "Appearance",
+        &THEME_OPTIONS,
         settings.theme.label(),
-        options,
-        settings.theme.key().to_owned(),
+        open,
         MenuKind::Theme,
-        picked,
+        apply,
+        toggle_menu,
+        close_menu,
         full,
+        field_width,
     )
 }
 
 fn copy_dropdown<S: 'static>(
-    theme: tok::Theme,
+    kit: &Kit,
+    layer: &mut Vec<El>,
     settings: Settings,
-    picked: fn(&mut S, &mut Tx, Option<SegmentAction>),
+    open: bool,
+    apply: fn(&mut S, &mut Tx, SegmentAction),
+    toggle_menu: fn(&mut S, &mut Tx, MenuKind),
+    close_menu: fn(&mut S),
     full: bool,
+    field_width: f32,
 ) -> El {
-    let options = [CopyKind::Hex, CopyKind::Rgb, CopyKind::Hsl]
-        .iter()
-        .map(|kind| (kind.key().to_owned(), kind.label().to_owned()))
-        .collect();
     dropdown(
-        theme,
+        kit,
+        layer,
         "copy-menu",
-        format!("Default copy format: {}", settings.default_copy.label()),
+        "Default copy format",
+        &COPY_OPTIONS,
         settings.default_copy.label(),
-        options,
-        settings.default_copy.key().to_owned(),
+        open,
         MenuKind::Copy,
-        picked,
+        apply,
+        toggle_menu,
+        close_menu,
         full,
+        field_width,
     )
-}
-
-/// The open dropdown's menu card, placed under its anchor (flipped above when the window
-/// runs out of room below).
-fn menu_view<S: 'static>(
-    theme: tok::Theme,
-    req: &PopupMenuRequest,
-    window_width: f32,
-    window_height: f32,
-    resolve: fn(&mut S, &mut Tx, Option<&str>),
-) -> El {
-    let mut items: Vec<El> = Vec::new();
-    let mut height = 8.0f32;
-    for entry in req.menu().entries() {
-        match entry {
-            PopupEntry::Item(item) => {
-                height += 32.0;
-                let id = item.id().to_owned();
-                let checked = item.is_checked();
-                items.push(
-                    row()
-                        .key(format!("menu-{id}"))
-                        .role("menuitem")
-                        .checked(checked)
-                        .label(item.title().to_owned())
-                        .focusable(true)
-                        .h(32.0)
-                        .px(10.0)
-                        .gap(8.0)
-                        .radius(6.0)
-                        .center_y()
-                        .hover(theme.hover)
-                        .on_press_tx(move |state: &mut S, tx: &mut Tx| resolve(state, tx, Some(&id)))
-                        .child(
-                            el()
-                                .w(16.0)
-                                .h(16.0)
-                                .center()
-                                .child(if checked { icon(&CHECK_ICON, 14.0).color(theme.text) } else { el() }),
-                        )
-                        .child(text(item.title().to_owned()).font(type_::BODY).color(theme.text)),
-                );
-            }
-            PopupEntry::Separator => {
-                height += 9.0;
-                items.push(row().h(9.0).px(10.0).center_y().child(el().h(1.0).grow(1.0).fill(theme.separator)));
-            }
-            PopupEntry::Submenu { .. } | _ => {}
-        }
-    }
-    if items.len() > 1 {
-        height += 2.0 * (items.len() - 1) as f32;
-    }
-
-    let menu_width = req.min_width().max(168.0).min((window_width - 16.0).max(168.0));
-    let (anchor_x, anchor_y, _anchor_w, anchor_h) = match req.anchor_rect() {
-        Some(rect) => (rect[0], rect[1], rect[2], rect[3]),
-        None => (req.point().x, req.point().y, 0.0, 0.0),
-    };
-    let mut y = anchor_y + anchor_h + 4.0;
-    if y + height > window_height - 8.0 {
-        y = (anchor_y - height - 4.0).max(8.0);
-    }
-    let x = anchor_x.clamp(8.0, (window_width - menu_width - 8.0).max(8.0));
-
-    let mut card = col()
-        .key("settings-menu")
-        .w(menu_width)
-        .padding(4.0)
-        .gap(2.0)
-        .radius(10.0)
-        .clip_rounded(10.0)
-        .fill(theme.card)
-        .border(1.0, theme.card_border)
-        .shadow(10.0, 36.0, Color::BLACK.alpha(0.45))
-        .on_background_press_tx(swallow::<S>);
-    for item in items {
-        card = card.child(item);
-    }
-    card.absolute(x, y)
 }
 
 /// A wide-layout row: icon and label at the left, the control docked at the right.
@@ -431,24 +325,29 @@ fn hairline(theme: tok::Theme) -> El {
 
 /// The grouped card of icon-led rows. Every control applies and saves immediately.
 /// Icon-led rows separated by hairlines, sitting directly on the pane. Wide: label
-/// left, dropdown right, no descriptions. Narrow: title and description with the
+/// left, control right, no descriptions. Narrow: title and description with the
 /// dropdown stacked full-width beneath.
 fn settings_group<S: 'static>(
+    kit: &Kit,
+    layer: &mut Vec<El>,
     theme: tok::Theme,
-    dark: bool,
     settings: Settings,
-    picked: fn(&mut S, &mut Tx, Option<SegmentAction>),
+    open_menu: Option<MenuKind>,
+    apply: fn(&mut S, &mut Tx, SegmentAction),
     toggle: fn(&mut S, &mut Tx),
+    toggle_menu: fn(&mut S, &mut Tx, MenuKind),
+    close_menu: fn(&mut S),
     wide: bool,
+    field_width: f32,
 ) -> El {
     let group = col().w_full();
     if wide {
         group
-            .child(wide_row(&APPEARANCE_ICON, "Appearance", theme, appearance_dropdown(theme, settings, picked, false)))
+            .child(wide_row(&APPEARANCE_ICON, "Appearance", theme, appearance_dropdown(kit, layer, settings, open_menu == Some(MenuKind::Theme), apply, toggle_menu, close_menu, false, 0.0)))
             .child(hairline(theme))
-            .child(wide_row(&POWER_ICON, "Launch on startup", theme, startup_switch(theme, dark, settings.launch_on_startup, toggle)))
+            .child(wide_row(&POWER_ICON, "Launch on startup", theme, startup_switch(kit, settings.launch_on_startup, toggle)))
             .child(hairline(theme))
-            .child(wide_row(&COPY_ICON, "Default copy format", theme, copy_dropdown(theme, settings, picked, false)))
+            .child(wide_row(&COPY_ICON, "Default copy format", theme, copy_dropdown(kit, layer, settings, open_menu == Some(MenuKind::Copy), apply, toggle_menu, close_menu, false, 0.0)))
     } else {
         group
             .child(
@@ -457,7 +356,7 @@ fn settings_group<S: 'static>(
                     .pb(10.0)
                     .child(setting_row(&APPEARANCE_ICON, "Appearance", Some("Light, dark, or your system"), theme)),
             )
-            .child(row().pb(14.0).child(appearance_dropdown(theme, settings, picked, true)))
+            .child(row().pb(14.0).child(appearance_dropdown(kit, layer, settings, open_menu == Some(MenuKind::Theme), apply, toggle_menu, close_menu, true, field_width)))
             .child(hairline(theme))
             .child(
                 row()
@@ -465,7 +364,7 @@ fn settings_group<S: 'static>(
                     .center_y()
                     .child(setting_row(&POWER_ICON, "Launch on startup", Some("Start Pick Me when you log in"), theme))
                     .child(spacer())
-                    .child(startup_switch(theme, dark, settings.launch_on_startup, toggle)),
+                    .child(startup_switch(kit, settings.launch_on_startup, toggle)),
             )
             .child(hairline(theme))
             .child(
@@ -474,7 +373,7 @@ fn settings_group<S: 'static>(
                     .pb(10.0)
                     .child(setting_row(&COPY_ICON, "Default copy format", Some("For a pick or the copy shortcut"), theme)),
             )
-            .child(row().pb(14.0).child(copy_dropdown(theme, settings, picked, true)))
+            .child(row().pb(14.0).child(copy_dropdown(kit, layer, settings, open_menu == Some(MenuKind::Copy), apply, toggle_menu, close_menu, true, field_width)))
     }
 }
 
@@ -557,12 +456,16 @@ fn sidebar(theme: tok::Theme) -> El {
 
 /// The wide layout: sidebar at the left, the General pane at the right.
 fn two_pane<S: 'static>(
+    kit: &Kit,
+    layer: &mut Vec<El>,
     theme: tok::Theme,
-    dark: bool,
     settings: Settings,
     settings_error: &Option<String>,
-    picked: fn(&mut S, &mut Tx, Option<SegmentAction>),
+    open_menu: Option<MenuKind>,
+    apply: fn(&mut S, &mut Tx, SegmentAction),
     toggle: fn(&mut S, &mut Tx),
+    toggle_menu: fn(&mut S, &mut Tx, MenuKind),
+    close_menu: fn(&mut S),
     close: fn(&mut S, &mut Tx),
 ) -> El {
     row()
@@ -580,7 +483,7 @@ fn two_pane<S: 'static>(
                 .gap(16.0)
                 .child(dialog_header(theme, "General", close))
                 .child(el().h(1.0).w_full().fill(theme.separator))
-                .child(settings_group(theme, dark, settings, picked, toggle, true))
+                .child(settings_group(kit, layer, theme, settings, open_menu, apply, toggle, toggle_menu, close_menu, true, 0.0))
                 .child(dialog_footer(theme, settings_error, false)),
         )
         .on_background_press_tx(swallow::<S>)
@@ -590,12 +493,17 @@ fn two_pane<S: 'static>(
 /// small for the sidebar (or the headless preview) shows it.
 fn centered<S: 'static>(
     cx: &mut Cx<S>,
+    kit: &Kit,
+    layer: &mut Vec<El>,
     theme: tok::Theme,
     dark: bool,
     settings: Settings,
     settings_error: &Option<String>,
-    picked: fn(&mut S, &mut Tx, Option<SegmentAction>),
+    open_menu: Option<MenuKind>,
+    apply: fn(&mut S, &mut Tx, SegmentAction),
     toggle: fn(&mut S, &mut Tx),
+    toggle_menu: fn(&mut S, &mut Tx, MenuKind),
+    close_menu: fn(&mut S),
     close: fn(&mut S, &mut Tx),
 ) -> El {
     let (window_width, window_height) = cx.window_size();
@@ -616,7 +524,7 @@ fn centered<S: 'static>(
         .clip_rounded(14.0)
         .shadow(10.0, 36.0, Color::BLACK.alpha(0.45))
         .child(dialog_header(theme, "Settings", close))
-        .child(settings_group(theme, dark, settings, picked, toggle, false))
+        .child(settings_group(kit, layer, theme, settings, open_menu, apply, toggle, toggle_menu, close_menu, false, card_width - 40.0))
         .child(dialog_footer(theme, settings_error, true))
         .on_background_press_tx(swallow::<S>);
 
@@ -636,26 +544,26 @@ pub(crate) fn root<S: 'static>(
     dark: bool,
     settings: Settings,
     settings_error: &Option<String>,
-    open_menu: Option<&PopupMenuRequest>,
-    resolve: fn(&mut S, &mut Tx, Option<&str>),
-    picked: fn(&mut S, &mut Tx, Option<SegmentAction>),
+    open_menu: Option<MenuKind>,
+    apply: fn(&mut S, &mut Tx, SegmentAction),
+    toggle_menu: fn(&mut S, &mut Tx, MenuKind),
+    close_menu: fn(&mut S),
     toggle: fn(&mut S, &mut Tx),
     close: fn(&mut S, &mut Tx),
 ) -> El {
-    let (window_width, window_height) = cx.window_size();
-    let base = if window_width >= TWO_PANE_WIDTH {
-        two_pane(theme, dark, settings, settings_error, picked, toggle, close)
+    let kit = Kit::neutral(dark);
+    let mut layer: Vec<El> = Vec::new();
+    let base = if cx.window_size().0 >= TWO_PANE_WIDTH {
+        two_pane(&kit, &mut layer, theme, settings, settings_error, open_menu, apply, toggle, toggle_menu, close_menu, close)
     } else {
-        centered(cx, theme, dark, settings, settings_error, picked, toggle, close)
+        centered(cx, &kit, &mut layer, theme, dark, settings, settings_error, open_menu, apply, toggle, toggle_menu, close_menu, close)
     };
-    match open_menu {
-        Some(request) => el()
-            .w_full()
-            .h_full()
-            .child(base)
-            .child(menu_view(theme, request, window_width, window_height, resolve)),
-        None => base,
+    // Kit menus mount above the page, as Hex's layer does.
+    let mut root = el().w_full().h_full().child(base);
+    for item in layer {
+        root = root.child(item);
     }
+    root
 }
 
 #[cfg(test)]
@@ -693,14 +601,12 @@ mod tests {
         KeyEvent { key: Key::Escape, mods: rune::Mods::default() }
     }
 
-    /// A runtime through a real App, so dropdown requests deliver to `on_popup_menu` as
-    /// they do live on Linux.
+    /// A runtime through a real App, so kit modals (open dropdowns) behave as live.
     fn shell_runtime() -> Runtime<Shell> {
         App::new(AppSpec::<Shell> {
             on_key: Some(on_key),
             ..AppSpec::new("test", DIALOG_SIZE, Shell::default, view)
         })
-        .on_popup_menu(shell_on_popup_menu)
         .headless_runtime(DIALOG_SIZE, Env::new(true, 2.0))
     }
 
@@ -717,8 +623,8 @@ mod tests {
         let mut runtime = shell_runtime();
         runtime.update(|shell, _| shell.config_home = config_home.clone());
         runtime.frame(0.0);
-        open_dropdown(&mut runtime, "theme-menu");
-        click(&mut runtime, "menu-dark");
+        open_dropdown(&mut runtime, "theme-menu-trigger");
+        click(&mut runtime, "option2");
         runtime.frame(0.0);
         runtime.frame(0.0);
         assert_eq!(runtime.state.settings.theme, ThemeMode::Dark);
@@ -733,8 +639,8 @@ mod tests {
         let mut runtime = shell_runtime();
         runtime.update(|shell, _| shell.config_home = config_home.clone());
         runtime.frame(0.0);
-        open_dropdown(&mut runtime, "copy-menu");
-        click(&mut runtime, "menu-hsl");
+        open_dropdown(&mut runtime, "copy-menu-trigger");
+        click(&mut runtime, "option2");
         runtime.frame(0.0);
         runtime.frame(0.0);
         assert_eq!(runtime.state.settings.default_copy, CopyKind::Hsl);
@@ -746,7 +652,7 @@ mod tests {
     fn escape_with_a_menu_open_dismisses_the_menu_not_the_window() {
         let mut runtime = shell_runtime();
         runtime.frame(0.0);
-        open_dropdown(&mut runtime, "theme-menu");
+        open_dropdown(&mut runtime, "theme-menu-trigger");
         runtime.key(escape_event());
         runtime.frame(0.0);
         assert!(runtime.state.open_menu.is_none(), "Escape dismisses the menu");
