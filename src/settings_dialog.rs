@@ -15,7 +15,6 @@ use rune_kit::{
     SwitchMetrics,
 };
 
-use crate::shortcut::Backend;
 
 use crate::{Shell, shell_page, shell_record_shortcut, shell_shortcut_recorder};
 use crate::picker::{CopyKind, apply_launch_on_startup, persist_settings};
@@ -88,7 +87,8 @@ pub(crate) struct ShortcutView<'a> {
     pub(crate) recorder: &'a ShortcutRecorderState,
     pub(crate) message: Option<&'a str>,
     pub(crate) pending: bool,
-    pub(crate) backend: Option<Backend>,
+    /// The window has a controller to send changes to.
+    pub(crate) linked: bool,
 }
 
 /// The window's callbacks, grouped so the page functions stay readable.
@@ -237,7 +237,7 @@ pub fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
         recorder: &shell.shortcut_recorder,
         message: shell.shortcut_message.as_deref(),
         pending: shell.shortcut_pending,
-        backend: shell.shortcuts.as_ref().map(|link| link.backend),
+        linked: shell.shortcuts.is_some(),
     };
     root(cx, tok::theme(dark), dark, shell.settings.clone(), &shell.settings_error, shell.open_menu, shortcut, host)
 }
@@ -450,21 +450,21 @@ fn general_page<S: 'static>(
 /// The Shortcuts page: one recorder for the app-owned pick chord.
 fn shortcuts_page<S: 'static>(kit: &Kit, theme: tok::Theme, view: &ShortcutView<'_>, wide: bool, host: Host<S>) -> El {
     let recorder = ShortcutRecorder::new("shortcut-recorder", view.recorder, host.access)
-        .label("Pick a color from the screen")
+        .label("Color picker")
         .on_change(host.record)
-        .disabled(view.pending || view.backend.is_none())
+        .disabled(view.pending || !view.linked)
         .build(kit);
 
     let mut group = col().w_full();
     group = if wide {
-        group.child(wide_row(&KEYBOARD_ICON, "Pick a color from the screen", theme, recorder))
+        group.child(wide_row(&KEYBOARD_ICON, "Color picker", theme, recorder))
     } else {
         group
             .child(
                 col()
                     .pt(14.0)
                     .pb(10.0)
-                    .child(setting_row(&KEYBOARD_ICON, "Pick a color from the screen", Some("Start the screen eyedropper from anywhere"), theme)),
+                    .child(setting_row(&KEYBOARD_ICON, "Color picker", Some("Start the screen eyedropper from anywhere"), theme)),
             )
             .child(row().pb(14.0).child(recorder))
     };
@@ -472,13 +472,6 @@ fn shortcuts_page<S: 'static>(kit: &Kit, theme: tok::Theme, view: &ShortcutView<
         group = group.child(text(message.to_owned()).font(type_::LABEL).color(rune::oklch(0.68, 0.2, 25.0)).wrap());
     } else if view.pending {
         group = group.child(text("Applying…".to_owned()).font(type_::LABEL).color(theme.text_secondary));
-    } else if view.backend == Some(Backend::Hypr) {
-        group = group.child(
-            text("Pick Me holds this shortcut while it runs. Remove any compositor bind for the same keys.".to_owned())
-                .font(type_::LABEL)
-                .color(theme.text_secondary)
-                .wrap(),
-        );
     }
     group
 }

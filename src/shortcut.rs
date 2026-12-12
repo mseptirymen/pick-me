@@ -57,7 +57,7 @@ fn keysym_for_name(key: &str) -> Option<u32> {
     (sym.raw() != 0).then_some(sym.raw())
 }
 
-/// Which backend binds the chord; the window uses it for the hint under the recorder.
+/// Which backend binds the chord.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Backend {
     /// The compositor manages the binding (`xx_hotkey_manager_v1`).
@@ -75,7 +75,6 @@ pub(crate) enum Command {
 #[derive(Clone)]
 pub(crate) struct Link {
     tx: mpsc::Sender<Command>,
-    pub(crate) backend: Backend,
 }
 
 impl Link {
@@ -94,7 +93,7 @@ pub(crate) fn start(app: rune::AppHandle<Shell>, chord: Option<Shortcut>) {
     let handle = app.clone();
     std::thread::spawn(move || {
         let backend = choose(hypr::available());
-        let link = Link { tx, backend };
+        let link = Link { tx };
         let shown = chord.clone();
         handle.update(move |shell, _| shell.attach_shortcuts(link, shown));
         match backend {
@@ -108,7 +107,7 @@ pub(crate) fn start(app: rune::AppHandle<Shell>, chord: Option<Shortcut>) {
 #[cfg(test)]
 pub(crate) fn test_link() -> Link {
     let (tx, _rx) = mpsc::channel();
-    Link { tx, backend: Backend::Rune }
+    Link { tx }
 }
 
 /// How a binding attempt ended, sent back to the window by whichever backend ran it.

@@ -651,7 +651,7 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
             recorder: &panel.shortcut_recorder,
             message: None,
             pending: false,
-            backend: None,
+            linked: false,
         };
         return crate::settings_dialog::root(
             cx,
