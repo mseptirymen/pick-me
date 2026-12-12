@@ -10,6 +10,7 @@ mod ipc;
 mod picker;
 mod settings;
 mod settings_dialog;
+mod shortcut;
 
 use rune::{
     App, AppSpec, DisplayTarget, KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions,
@@ -35,6 +36,63 @@ pub(crate) struct Shell {
     pub(crate) config_home: std::path::PathBuf,
     /// Set when the settings window last closed. Kept for tests and debugging.
     pub(crate) done: bool,
+    /// The shortcut controller, once it has picked its backend.
+    pub(crate) shortcuts: Option<shortcut::Link>,
+    /// The chord the desktop currently has bound (what the recorder shows).
+    pub(crate) shortcut_applied: Option<rune::Shortcut>,
+    /// A change is with the controller.
+    pub(crate) shortcut_pending: bool,
+    /// Why the desktop refused or withdrew a chord, shown under the recorder.
+    pub(crate) shortcut_message: Option<String>,
+    pub(crate) shortcut_recorder: rune_kit::ShortcutRecorderState,
+}
+
+impl Shell {
+    /// Install the controller link and the chord it bound at startup.
+    pub(crate) fn attach_shortcuts(&mut self, link: shortcut::Link, chord: Option<rune::Shortcut>) {
+        self.shortcuts = Some(link);
+        self.show_shortcut(chord);
+    }
+
+    fn show_shortcut(&mut self, chord: Option<rune::Shortcut>) {
+        self.shortcut_applied = chord.clone();
+        self.settings.shortcut = chord.clone();
+        self.shortcut_recorder = rune_kit::ShortcutRecorderState::new(chord);
+    }
+
+    pub(crate) fn on_shortcut_event(&mut self, event: shortcut::ShortcutEvent) {
+        match event {
+            shortcut::ShortcutEvent::Applied(chord) => {
+                self.shortcut_pending = false;
+                self.shortcut_message = None;
+                self.show_shortcut(chord.clone());
+                self.set_shortcut(chord);
+            }
+            shortcut::ShortcutEvent::Denied { chord: _, message } => {
+                self.shortcut_pending = false;
+                self.shortcut_message = Some(message);
+                let applied = self.shortcut_applied.clone();
+                self.show_shortcut(applied);
+            }
+            shortcut::ShortcutEvent::Revoked(message) => {
+                self.shortcut_message = Some(message);
+            }
+        }
+    }
+
+    /// Persist an accepted chord through the panel when one is attached, as the other
+    /// settings do.
+    fn set_shortcut(&mut self, chord: Option<rune::Shortcut>) {
+        match &self.panel {
+            Some(panel) => {
+                let panel = panel.clone();
+                panel.update(move |panel, _| panel.set_shortcut(chord));
+            }
+            None => {
+                picker::persist_settings(&self.settings, &mut self.settings_error, &self.config_home);
+            }
+        }
+    }
 }
 
 fn noop(_: &mut Panel) {}

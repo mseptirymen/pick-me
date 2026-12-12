@@ -413,6 +413,12 @@ impl Panel {
         self.persist();
     }
 
+    /// Apply the pick shortcut and save it. The controller has already bound it.
+    pub fn set_shortcut(&mut self, chord: Option<rune::Shortcut>) {
+        self.settings.shortcut = chord;
+        self.persist();
+    }
+
     /// Turn launch-on-startup on or off. The autostart entry is written first, so a failure
     /// leaves the switch where it was instead of claiming a start that will not happen.
     pub fn set_launch_on_startup(&mut self, enabled: bool) {

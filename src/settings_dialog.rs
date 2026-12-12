@@ -65,8 +65,13 @@ impl Shell {
     /// runtime lands such a commit at once unless the handler asks for motion. Ask, so the
     /// launch switch's knob still slides to its new side.
     pub(crate) fn sync_settings(&mut self, tx: &mut Tx, settings: Settings, settings_error: Option<String>) {
+        let shortcut = settings.shortcut.clone();
         self.settings = settings;
         self.settings_error = settings_error;
+        if !self.shortcut_recorder.is_recording() && self.shortcut_applied != shortcut {
+            self.shortcut_applied = shortcut.clone();
+            self.shortcut_recorder = rune_kit::ShortcutRecorderState::new(shortcut);
+        }
         tx.animated();
     }
 
