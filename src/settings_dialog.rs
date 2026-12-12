@@ -452,6 +452,7 @@ fn shortcuts_page<S: 'static>(kit: &Kit, theme: tok::Theme, view: &ShortcutView<
     let recorder = ShortcutRecorder::new("shortcut-recorder", view.recorder, host.access)
         .label("Pick a color from the screen")
         .on_change(host.record)
+        .disabled(view.pending || view.backend.is_none())
         .build(kit);
 
     let mut group = col().w_full();
@@ -512,19 +513,21 @@ fn dialog_header<S: 'static>(theme: tok::Theme, title: &str, close: fn(&mut S, &
         .center_y()
         .child(text(title.to_owned()).font(type_::TITLE).color(theme.text))
         .child(spacer())
-        .child(
-            row()
-                .key("settings-close")
-                .role("button")
-                .label("Close settings")
-                .focusable(true)
-                .size(26.0, 26.0)
-                .center()
-                .radius(7.0)
-                .hover(theme.hover)
-                .on_press_tx(move |state: &mut S, tx| close(state, tx))
-                .child(icon(&CLOSE_ICON, 15.0).color(theme.text_secondary)),
-        )
+        .child(close_button(theme, close))
+}
+
+fn close_button<S: 'static>(theme: tok::Theme, close: fn(&mut S, &mut Tx)) -> El {
+    row()
+        .key("settings-close")
+        .role("button")
+        .label("Close settings")
+        .focusable(true)
+        .size(26.0, 26.0)
+        .center()
+        .radius(7.0)
+        .hover(theme.hover)
+        .on_press_tx(move |state: &mut S, tx| close(state, tx))
+        .child(icon(&CLOSE_ICON, 15.0).color(theme.text_secondary))
 }
 
 /// The window footer: a save error at the left when there is one (and, in the narrow
@@ -540,6 +543,7 @@ fn dialog_footer(theme: tok::Theme, settings_error: &Option<String>, show_versio
         ),
         None if show_version => row().child(
             text(format!("Pick Me {}", env!("CARGO_PKG_VERSION")))
+                .key("settings-footer")
                 .font(type_::LABEL)
                 .color(theme.text_secondary.alpha(0.8))
                 .grow(1.0),
@@ -667,12 +671,16 @@ fn centered<S: 'static>(
         .radius(14.0)
         .clip_rounded(14.0)
         .shadow(10.0, 36.0, Color::BLACK.alpha(0.45))
-        .child(dialog_header(theme, shortcut.page.title(), host.close))
         .child(
             row()
-                .gap(6.0)
+                .h(26.0)
+                .gap(8.0)
+                .center_y()
+                .child(text(shortcut.page.title().to_owned()).font(type_::TITLE).color(theme.text))
                 .child(page_chip("page-general", "General", shortcut.page == Page::General, theme, host, Page::General))
-                .child(page_chip("page-shortcuts", "Shortcuts", shortcut.page == Page::Shortcuts, theme, host, Page::Shortcuts)),
+                .child(page_chip("page-shortcuts", "Shortcuts", shortcut.page == Page::Shortcuts, theme, host, Page::Shortcuts))
+                .child(spacer())
+                .child(close_button(theme, host.close)),
         )
         .child(page_body(shortcut.page, kit, layer, theme, settings, open_menu, shortcut, host, false, card_width - 40.0))
         .child(dialog_footer(theme, settings_error, true))
@@ -699,10 +707,9 @@ pub(crate) fn root<S: 'static>(
     shortcut: ShortcutView<'_>,
     host: Host<S>,
 ) -> El {
-    let kit = Kit::neutral(dark);
+    let mut kit = Kit::neutral(dark);
     // The switch is a round knob in a pill track: the compact switch a little larger than the
     // web look, where the kit's default is a pill knob in a wider capsule.
-    let mut kit = kit;
     kit.metrics.switch = Some(BySize {
         mini: SwitchMetrics {
             track_width: 28.0,
@@ -976,6 +983,24 @@ mod tests {
         runtime.frame(0.0);
         assert_eq!(runtime.state.page, Page::General);
         assert!(runtime.presented("shortcut-recorder").is_none());
+    }
+
+    #[test]
+    fn the_narrow_shortcuts_page_keeps_its_content_inside_the_card() {
+        let mut runtime = Runtime::new(Shell::default(), view, (500.0, 440.0), Env::new(true, 2.0));
+        runtime.frame(0.0);
+        click(&mut runtime, "page-shortcuts");
+        runtime.frame(0.0);
+        assert_eq!(runtime.state.page, Page::Shortcuts);
+        let [_, _, _, card_height] = rect(&runtime, "settings-dialog");
+        let [_, card_y, ..] = rect(&runtime, "settings-dialog");
+        let [_, footer_y, _, footer_height] = rect(&runtime, "settings-footer");
+        assert!(
+            footer_y + footer_height <= card_y + card_height,
+            "the footer stays inside the card: footer ends at {}, card at {}",
+            footer_y + footer_height,
+            card_y + card_height
+        );
     }
 
     #[test]

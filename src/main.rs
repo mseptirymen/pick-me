@@ -65,10 +65,13 @@ impl Shell {
     pub(crate) fn on_shortcut_event(&mut self, event: shortcut::ShortcutEvent) {
         match event {
             shortcut::ShortcutEvent::Applied(chord) => {
+                let changed = self.shortcut_applied != chord;
                 self.shortcut_pending = false;
                 self.shortcut_message = None;
                 self.show_shortcut(chord.clone());
-                self.set_shortcut(chord);
+                if changed {
+                    self.set_shortcut(chord);
+                }
             }
             shortcut::ShortcutEvent::Denied { message } => {
                 self.shortcut_pending = false;
@@ -78,6 +81,8 @@ impl Shell {
             }
             shortcut::ShortcutEvent::Revoked(message) => {
                 self.shortcut_message = Some(message);
+                // Nothing is bound now: let the same chord be recorded again.
+                self.shortcut_recorder.mark_unregistered();
             }
         }
     }
@@ -125,9 +130,10 @@ pub(crate) fn shell_page(shell: &mut Shell, _tx: &mut Tx, page: settings_dialog:
 }
 
 pub(crate) fn shell_record_shortcut(shell: &mut Shell, chord: Option<&rune::Shortcut>, _tx: &mut Tx) -> Result<(), rune::ShortcutError> {
-    if !shell.shortcut_pending
-        && let Some(link) = &shell.shortcuts
-    {
+    if shell.shortcut_pending || shell.shortcuts.is_none() {
+        return Err(rune::ShortcutError::NotRunning);
+    }
+    if let Some(link) = &shell.shortcuts {
         link.set(chord.cloned());
         shell.shortcut_pending = true;
         shell.shortcut_message = None;

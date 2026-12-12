@@ -30,7 +30,8 @@ pub(crate) fn apply(
 
 struct GlobalRegistrar {
     app: AppHandle<Shell>,
-    ids: std::collections::HashMap<String, rune::ShortcutId>,
+    ids: std::collections::HashMap<u64, rune::ShortcutId>,
+    next: u64,
 }
 
 impl Registrar for GlobalRegistrar {
@@ -44,20 +45,38 @@ impl Registrar for GlobalRegistrar {
             super::DESCRIPTION,
             move |shell: &mut Shell, tx: &mut Tx| crate::open_shortcut(shell, tx),
         )?;
-        let key = chord.to_string();
-        self.ids.insert(key.clone(), id);
-        Ok(key)
+        self.next += 1;
+        self.ids.insert(self.next, id);
+        Ok(self.next.to_string())
     }
 
     fn release(&mut self, id: String) {
-        if let Some(shortcut) = self.ids.remove(&id) {
+        if let Ok(key) = id.parse::<u64>()
+            && let Some(shortcut) = self.ids.remove(&key)
+        {
             let _ = self.app.unregister_shortcut(shortcut);
         }
     }
 }
 
+/// Apply every change the window sends, announcing each outcome.
+fn pump<R: Registrar>(registrar: &mut R, commands: mpsc::Receiver<Command>, mut current: Option<String>, mut emit: impl FnMut(ShortcutEvent)) {
+    while let Ok(Command::Set(next)) = commands.recv() {
+        match apply(registrar, current.clone(), next.as_ref()) {
+            Ok(id) => {
+                current = (!id.is_empty()).then_some(id);
+                emit(ShortcutEvent::Applied(next));
+            }
+            Err(err) => {
+                let message = rune_kit::shortcut_error_message(&err, next.as_ref());
+                emit(ShortcutEvent::Denied { message });
+            }
+        }
+    }
+}
+
 pub(crate) fn run(app: AppHandle<Shell>, chord: Option<Shortcut>, commands: mpsc::Receiver<Command>) {
-    let mut registrar = GlobalRegistrar { app: app.clone(), ids: Default::default() };
+    let mut registrar = GlobalRegistrar { app: app.clone(), ids: Default::default(), next: 0 };
     let mut current = None;
     // The app loop may not be up yet; registration answers NotRunning until it is.
     loop {
@@ -70,25 +89,15 @@ pub(crate) fn run(app: AppHandle<Shell>, chord: Option<Shortcut>, commands: mpsc
             Err(err) => {
                 let message = rune_kit::shortcut_error_message(&err, chord.as_ref());
                 app.update(move |shell, _| {
-                    shell.on_shortcut_event(ShortcutEvent::Denied { message })
+                    shell.on_shortcut_event(ShortcutEvent::Revoked(message))
                 });
                 break;
             }
         }
     }
-    while let Ok(command) = commands.recv() {
-        match command {
-            Command::Set(next) => match apply(&mut registrar, current.clone(), next.as_ref()) {
-                Ok(id) => current = (!id.is_empty()).then_some(id),
-                Err(err) => {
-                    let message = rune_kit::shortcut_error_message(&err, next.as_ref());
-                    app.update(move |shell, _| {
-                        shell.on_shortcut_event(ShortcutEvent::Denied { message })
-                    });
-                }
-            },
-        }
-    }
+    pump(&mut registrar, commands, current, |event| {
+        app.update(move |shell, _| shell.on_shortcut_event(event));
+    });
     // Dropping the registrar releases the current registration (and its binding lives only
     // while this app runs).
     let _ = registrar;
@@ -106,13 +115,14 @@ mod tests {
     struct Fake {
         registered: Vec<String>,
         released: Vec<String>,
-        refuse: Option<ShortcutError>,
+        /// Refuse the registration with this 1-based number.
+        refuse_at: Option<usize>,
     }
 
     impl Registrar for Fake {
         fn register(&mut self, chord: Option<&Shortcut>) -> Result<String, ShortcutError> {
-            if let Some(err) = self.refuse.take() {
-                return Err(err);
+            if self.refuse_at == Some(self.registered.len() + 1) {
+                return Err(ShortcutError::Conflict);
             }
             let id = chord.map(|c| c.to_string()).unwrap_or_else(|| "none".into());
             self.registered.push(id.clone());
@@ -124,10 +134,42 @@ mod tests {
     }
 
     #[test]
+    fn an_accepted_change_is_announced() {
+        let mut fake = Fake::default();
+        let (tx, rx) = mpsc::channel();
+        tx.send(Command::Set(Some(chord("ctrl+alt+k")))).unwrap();
+        tx.send(Command::Set(Some(chord("super+j")))).unwrap();
+        drop(tx);
+        let mut events = Vec::new();
+        pump(&mut fake, rx, None, |event| events.push(event));
+        match &events[..] {
+            [ShortcutEvent::Applied(Some(first)), ShortcutEvent::Applied(Some(second))] => {
+                assert_eq!(first.to_string(), "ctrl+alt+k");
+                assert_eq!(second.to_string(), "super+j");
+            }
+            other => panic!("expected two applied events, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_refused_change_is_reported_and_the_old_binding_stays() {
+        let mut fake = Fake { refuse_at: Some(2), ..Fake::default() };
+        let (tx, rx) = mpsc::channel();
+        tx.send(Command::Set(Some(chord("ctrl+alt+k")))).unwrap();
+        tx.send(Command::Set(Some(chord("super+j")))).unwrap();
+        drop(tx);
+        let mut events = Vec::new();
+        pump(&mut fake, rx, None, |event| events.push(event));
+        assert!(matches!(events[0], ShortcutEvent::Applied(_)));
+        assert!(matches!(events[1], ShortcutEvent::Denied { .. }));
+        assert_eq!(fake.released, Vec::<String>::new());
+    }
+
+    #[test]
     fn a_refused_chord_leaves_the_old_registration_alone() {
         let mut fake = Fake::default();
         let old = apply(&mut fake, None, Some(&chord("ctrl+alt+c"))).expect("binds");
-        fake.refuse = Some(ShortcutError::Conflict);
+        fake.refuse_at = Some(2);
         assert!(apply(&mut fake, Some(old.clone()), Some(&chord("super+k"))).is_err());
         assert_eq!(fake.released, Vec::<String>::new(), "nothing released on failure");
     }

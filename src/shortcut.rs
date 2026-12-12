@@ -49,6 +49,8 @@ fn keysym_for_name(key: &str) -> Option<u32> {
         "capslock" => "Caps_Lock",
         "numlock" => "Num_Lock",
         "scrolllock" => "Scroll_Lock",
+        "quote" => "apostrophe",
+        "backquote" => "grave",
         other => other,
     };
     let sym = xkbcommon::xkb::keysym_from_name(name, xkbcommon::xkb::KEYSYM_CASE_INSENSITIVE);
@@ -177,6 +179,8 @@ mod tests {
         assert_eq!(keysym(&chord("super+bracketleft")), Some((0x5b, 8)));
         assert_eq!(keysym(&chord("ctrl+enter")), Some((0xff0d, 2)), "enter is XKB_KEY_Return");
         assert_eq!(keysym(&chord("alt+pageup")), Some((0xff55, 4)), "pageup is XKB_KEY_Prior");
+        assert_eq!(keysym(&chord("ctrl+quote")), Some((0x27, 2)), "quote is XKB_KEY_apostrophe");
+        assert_eq!(keysym(&chord("ctrl+backquote")), Some((0x60, 2)), "backquote is XKB_KEY_grave");
     }
 
     #[test]

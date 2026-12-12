@@ -51,6 +51,11 @@ The default is `ctrl+alt+c` (Control+Option+C on macOS), a literal Control chord
 rather than Cmd on macOS. Do not change the default to a Cmd/`mod` chord without checking macOS
 menu conflicts. A user-chosen chord is theirs; the recorder requires a non-latching modifier.
 
+The compositor matches a chord by keysym across every layout group, while Pick Me's chords are
+physical US positions. On a non-US layout a chord can therefore land on the key that produces that
+symbol, and a chord whose keysym no group produces stays bound without firing; the recorder accepts
+the chord, so document it rather than promising a physical key.
+
 The shortcut starts the screen eyedropper, not the panel: a click copies the picked HEX and opens the
 panel with that color, and a second press cancels a pick in progress. `--toggle` shares that path;
 `--open` is the way to open the panel directly (as the tray icon does).

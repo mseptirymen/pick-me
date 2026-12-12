@@ -114,6 +114,11 @@ impl Dispatch<XxHotkeyV1, ()> for State {
                 });
             }
             xx_hotkey_v1::Event::Revoked { message } => {
+                // The protocol says a revoked object is finished; a new chord needs a new one.
+                if let Some(hotkey) = state.hotkey.take() {
+                    hotkey.destroy();
+                }
+                state.pending = None;
                 state.emit(ShortcutEvent::Revoked(if message.is_empty() {
                     "The desktop withdrew this shortcut.".into()
                 } else {
@@ -142,6 +147,14 @@ pub(crate) fn available() -> bool {
         .with_list(|list| list.iter().any(|global| global.interface == INTERFACE))
 }
 
+/// The connection or the manager disappeared before a binding existed: say so, so the window
+/// does not claim a shortcut that is not active.
+fn fail(app: &rune::AppHandle<Shell>, message: &str) {
+    let app = app.clone();
+    let message = message.to_owned();
+    app.update(move |shell, _| shell.on_shortcut_event(ShortcutEvent::Revoked(message)));
+}
+
 /// Bind `chord` and pump the command channel until the app quits. Call only when
 /// [`available`] is true.
 pub(crate) fn run(
@@ -150,13 +163,16 @@ pub(crate) fn run(
     commands: mpsc::Receiver<Command>,
 ) {
     let Ok(connection) = Connection::connect_to_env() else {
+        fail(&app, "No Wayland display is reachable; the shortcut is not bound.");
         return;
     };
     let Ok((globals, queue)) = registry_queue_init::<State>(&connection) else {
+        fail(&app, "The compositor did not answer; the shortcut is not bound.");
         return;
     };
     let qh = queue.handle();
     let Ok(manager) = globals.bind::<XxHotkeyManagerV1, State, ()>(&qh, 1..=1, ()) else {
+        fail(&app, "This compositor offers no client-managed hotkeys; the shortcut is not bound.");
         return;
     };
     manager.set_app_id(APP_ID.into());
