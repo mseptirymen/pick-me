@@ -66,7 +66,9 @@ Settings live in `$XDG_CONFIG_HOME/pick-me/settings.txt` (`theme`, `default_copy
 (top right of the panel) hides the picker and opens the settings window: the Shell's primary
 window, shown on demand over the undimmed desktop like Hex's (`src/settings_dialog.rs`). At 560pt
 wide and up it is two-pane — a sidebar (General is the only page so far; the version sits at its
-bottom) beside the settings group — and narrower windows fall back to the single card. The panel
+bottom) beside the settings group — and narrower windows fall back to the single card. Appearance
+and default copy format are dropdowns: Rune's in-window popup fallback (Linux has no native menus),
+delivered to `App::on_popup_menu`, drawn anchored under the trigger, resolved on pick. The panel
 stays the source of truth: choices are forwarded to it, it persists them, and pushes each result
 back as the window's snapshot; theme changes also set the app color scheme so the window's native
 chrome follows. Changes apply and save immediately; a failed save shows in the window footer

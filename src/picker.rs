@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use rune::tok::{self, type_};
 use rune::{
-    AppHandle, Color, Cx, Drag, El, Icon, Key, KeyEvent, OverlayHandle, TextEdit, Tx, col, el, icon,
-    row, spacer, text, text_input,
+    AppHandle, Color, Cx, Drag, El, Icon, Key, KeyEvent, OverlayHandle, PopupMenuRequest, TextEdit,
+    Tx, col, el, icon, row, spacer, text, text_input,
 };
 
 use crate::capture;
@@ -97,6 +97,8 @@ pub struct Panel {
     pub show_settings: bool,
     /// Why the last settings change could not be saved, shown in the settings footer.
     pub settings_error: Option<String>,
+    /// An open dropdown menu request, preview only (the live window is the Shell's).
+    pub open_menu: Option<PopupMenuRequest>,
     shell_handle: Option<AppHandle<Shell>>,
     /// The XDG config home settings and the autostart entry live under. Injected so tests
     /// never touch the real config.
@@ -131,6 +133,7 @@ impl Default for Panel {
             settings: Settings::default(),
             show_settings: false,
             settings_error: None,
+            open_menu: None,
             shell_handle: None,
             config_home: crate::desktop::config_home(),
             visible: false,
@@ -514,7 +517,9 @@ pub fn poll(panel: &mut Panel, _time: f64, tx: &mut Tx) -> bool {
 pub fn on_key(panel: &mut Panel, event: &KeyEvent, tx: &mut Tx) -> bool {
     match event.key {
         Key::Escape => {
-            if panel.show_settings {
+            if panel.open_menu.is_some() {
+                panel_resolve_menu(panel, tx, None);
+            } else if panel.show_settings {
                 panel.show_settings = false;
             } else if panel.picking {
                 panel.cancel_pick();
@@ -573,6 +578,18 @@ fn value_row(panel: &Panel, kind: CopyKind, value: String, theme: tok::Theme) ->
         .child(copy_chip(panel, kind, theme))
 }
 
+fn panel_resolve_menu(panel: &mut Panel, tx: &mut Tx, id: Option<&str>) {
+    panel.open_menu = None;
+    tx.resolve_popup_menu(id);
+}
+
+fn panel_menu_picked(panel: &mut Panel, tx: &mut Tx, action: Option<SegmentAction>) {
+    panel.open_menu = None;
+    if let Some(action) = action {
+        panel_segment_action(panel, tx, action);
+    }
+}
+
 fn panel_segment_action(panel: &mut Panel, _tx: &mut Tx, action: SegmentAction) {
     match action {
         SegmentAction::Theme(mode) => panel.set_theme(mode),
@@ -600,7 +617,9 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
             dark,
             panel.settings,
             &panel.settings_error,
-            panel_segment_action,
+            panel.open_menu.as_ref(),
+            panel_resolve_menu,
+            panel_menu_picked,
             panel_toggle_launch,
             panel_close_preview,
         );
