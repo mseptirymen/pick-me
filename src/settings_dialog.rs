@@ -556,14 +556,14 @@ pub(crate) fn root<S: 'static>(
     close: fn(&mut S, &mut Tx),
 ) -> El {
     let mut kit = Kit::neutral(dark);
-    // The switch is a round knob in a pill track: the compact switch at web dimensions,
-    // where the kit's default is a pill knob in a wider capsule.
+    // The switch is a round knob in a pill track: the compact switch a little larger than the
+    // web look, where the kit's default is a pill knob in a wider capsule.
     kit.metrics.switch = Some(BySize {
         mini: SwitchMetrics {
-            track_width: 24.0,
-            track_height: 16.0,
-            knob_width: 12.0,
-            knob_height: 12.0,
+            track_width: 28.0,
+            track_height: 18.0,
+            knob_width: 14.0,
+            knob_height: 14.0,
             inset: 2.0,
         },
         ..SwitchMetrics::NS_SWITCH
@@ -794,7 +794,7 @@ mod tests {
         runtime.frame(0.0);
         runtime.frame(0.008);
         let [x1, ..] = rect(&runtime, "thumb");
-        assert!(x1 > x0 && x1 < x0 + 8.0, "the pushed setting slides the knob: {x0} -> {x1}");
+        assert!(x1 > x0 && x1 < x0 + 10.0, "the pushed setting slides the knob: {x0} -> {x1}");
         PUSHED.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
@@ -806,16 +806,16 @@ mod tests {
         let mut runtime = Runtime::new(shell, view, DIALOG_SIZE, Env::new(true, 2.0));
         runtime.frame(0.0);
         let [x0, _, w0, h0] = rect(&runtime, "thumb");
-        assert_eq!((w0, h0), (12.0, 12.0), "the knob is a 12 point circle");
+        assert_eq!((w0, h0), (14.0, 14.0), "the knob is a 14 point circle");
         click(&mut runtime, "launch-on-startup");
         runtime.frame(0.008);
         let [x1, ..] = rect(&runtime, "thumb");
-        assert!(x1 > x0 && x1 < x0 + 8.0, "the knob slides rather than jumps: {x0} -> {x1}");
+        assert!(x1 > x0 && x1 < x0 + 10.0, "the knob slides rather than jumps: {x0} -> {x1}");
         for _ in 0..40 {
             runtime.frame(0.016);
         }
         let [x2, ..] = rect(&runtime, "thumb");
-        assert!((x2 - (x0 + 8.0)).abs() < 0.5, "the knob lands at the track's far end: {x0} -> {x2}");
+        assert!((x2 - (x0 + 10.0)).abs() < 0.5, "the knob lands at the track's far end: {x0} -> {x2}");
         let _ = std::fs::remove_dir_all(&config_home);
     }
 
