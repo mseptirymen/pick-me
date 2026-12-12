@@ -64,7 +64,9 @@ the tag itself and uploads tarballs, `SHA256SUMS` and `install.sh` to the releas
 Settings live in `$XDG_CONFIG_HOME/pick-me/settings.txt` (`theme`, `default_copy`,
 `launch_on_startup` as `key=value` lines; tolerant reader in `src/settings.rs`). The gear button
 (top right of the panel) hides the picker and opens the settings window: the Shell's primary
-window, shown on demand over the undimmed desktop like Hex's (`src/settings_dialog.rs`). The panel
+window, shown on demand over the undimmed desktop like Hex's (`src/settings_dialog.rs`). At 560pt
+wide and up it is two-pane — a sidebar (General is the only page so far; the version sits at its
+bottom) beside the settings group — and narrower windows fall back to the single card. The panel
 stays the source of truth: choices are forwarded to it, it persists them, and pushes each result
 back as the window's snapshot; theme changes also set the app color scheme so the window's native
 chrome follows. Changes apply and save immediately; a failed save shows in the window footer

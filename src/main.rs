@@ -183,7 +183,7 @@ fn run(command: Option<&'static str>) {
     // The Shell's primary window is the settings window: hidden while the app runs in the
     // tray, opened on demand from the panel's gear button.
     let spec = AppSpec::<Shell> {
-        min_size: Some((336.0, 320.0)),
+        min_size: Some((420.0, 360.0)),
         on_key: Some(settings_dialog::on_key),
         ..AppSpec::new("Pick Me Settings", settings_dialog::DIALOG_SIZE, Shell::default, settings_dialog::view)
     };

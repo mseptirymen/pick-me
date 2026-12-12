@@ -12,8 +12,12 @@ use crate::Shell;
 use crate::picker::{CopyKind, apply_launch_on_startup, persist_settings};
 use crate::settings::{Settings, ThemeMode};
 
-/// The settings window's size.
-pub const DIALOG_SIZE: (f32, f32) = (400.0, 400.0);
+/// The settings window's size: a sidebar plus the General pane.
+pub const DIALOG_SIZE: (f32, f32) = (648.0, 420.0);
+
+const SIDEBAR_WIDTH: f32 = 184.0;
+/// Below this window width the sidebar gives way to the single-pane card.
+const TWO_PANE_WIDTH: f32 = 560.0;
 
 static APPEARANCE_ICON: Icon = Icon {
     name: "settings-appearance",
@@ -31,6 +35,12 @@ static COPY_ICON: Icon = Icon {
     name: "settings-copy",
     view: 24.0,
     body: r#"<rect x="9" y="9" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
+};
+
+static SLIDERS_ICON: Icon = Icon {
+    name: "settings-nav-sliders",
+    view: 24.0,
+    body: r#"<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
 
 static CLOSE_ICON: Icon = Icon {
@@ -302,11 +312,134 @@ fn settings_group<S: 'static>(
 
 fn swallow<S: 'static>(_: &mut S, _: &mut Tx) {}
 
-/// The window content: a centered card over a transparent backdrop (the window's own
-/// margins when enlarged). No dimming — the desktop stays bright around the card, and a
-/// click outside it still closes. Generic over the host state so the headless preview can
-/// render the same window from the panel.
-pub(crate) fn root<S: 'static>(
+/// The window header: the pane's title at the left, a close button at the right.
+fn dialog_header<S: 'static>(theme: tok::Theme, title: &str, close: fn(&mut S, &mut Tx)) -> El {
+    row()
+        .h(26.0)
+        .gap(9.0)
+        .center_y()
+        .child(text(title.to_owned()).font(type_::TITLE).color(theme.text))
+        .child(spacer())
+        .child(
+            row()
+                .key("settings-close")
+                .role("button")
+                .label("Close settings")
+                .focusable(true)
+                .size(26.0, 26.0)
+                .center()
+                .radius(7.0)
+                .hover(theme.hover)
+                .on_press_tx(move |state: &mut S, tx| close(state, tx))
+                .child(icon(&CLOSE_ICON, 15.0).color(theme.text_secondary)),
+        )
+}
+
+/// The window footer: any save error at the left, Done at the right. The narrow layout
+/// shows the version there instead; the wide one carries it in the sidebar.
+fn dialog_footer<S: 'static>(
+    theme: tok::Theme,
+    dark: bool,
+    settings_error: &Option<String>,
+    show_version: bool,
+    close: fn(&mut S, &mut Tx),
+) -> El {
+    let left = match settings_error {
+        Some(error) => text(error.clone())
+            .font(type_::LABEL)
+            .color(rune::oklch(0.68, 0.2, 25.0))
+            .wrap()
+            .grow(1.0),
+        None if show_version => text(format!("Pick Me {}", env!("CARGO_PKG_VERSION")))
+            .font(type_::LABEL)
+            .color(theme.text_secondary.alpha(0.8))
+            .grow(1.0),
+        None => el().grow(1.0),
+    };
+    row()
+        .center_y()
+        .child(left)
+        .child(
+            row()
+                .key("settings-done")
+                .role("button")
+                .label("Done")
+                .focusable(true)
+                .h(32.0)
+                .px(16.0)
+                .center()
+                .radius(8.0)
+                .fill(tok::accent(0, dark))
+                .on_press_tx(move |state: &mut S, tx| close(state, tx))
+                .child(text("Done").font(type_::LABEL).color(Color::WHITE)),
+        )
+}
+
+/// The navigation sidebar: the General page (the only one for now), with the app version
+/// pinned at the bottom.
+fn sidebar(theme: tok::Theme) -> El {
+    col()
+        .key("settings-sidebar")
+        .w(SIDEBAR_WIDTH)
+        .h_full()
+        .fill(theme.bg)
+        .padding(12.0)
+        .gap(4.0)
+        .child(
+            row()
+                .key("nav-general")
+                .h(34.0)
+                .px(10.0)
+                .gap(8.0)
+                .radius(8.0)
+                .fill(theme.control_track)
+                .center_y()
+                .child(icon(&SLIDERS_ICON, 15.0).color(theme.text))
+                .child(text("General").font(type_::BODY).color(theme.text)),
+        )
+        .child(spacer())
+        .child(
+            text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                .key("version-label")
+                .font(type_::LABEL)
+                .color(theme.text_secondary.alpha(0.8)),
+        )
+}
+
+/// The wide layout: sidebar at the left, the General pane at the right.
+fn two_pane<S: 'static>(
+    theme: tok::Theme,
+    dark: bool,
+    settings: Settings,
+    settings_error: &Option<String>,
+    apply: fn(&mut S, &mut Tx, SegmentAction),
+    toggle: fn(&mut S, &mut Tx),
+    close: fn(&mut S, &mut Tx),
+) -> El {
+    row()
+        .key("settings-window")
+        .w_full()
+        .h_full()
+        .fill(theme.card)
+        .child(sidebar(theme))
+        .child(el().w(1.0).h_full().fill(theme.separator))
+        .child(
+            col()
+                .grow(1.0)
+                .h_full()
+                .padding(20.0)
+                .gap(16.0)
+                .child(dialog_header(theme, "General", close))
+                .child(el().h(1.0).w_full().fill(theme.separator))
+                .child(settings_group(theme, dark, settings, apply, toggle))
+                .child(dialog_footer(theme, dark, settings_error, false, close)),
+        )
+        .on_background_press_tx(swallow::<S>)
+}
+
+/// The narrow layout: one centered card over a transparent backdrop, as any window too
+/// small for the sidebar (or the headless preview) shows it.
+fn centered<S: 'static>(
     cx: &mut Cx<S>,
     theme: tok::Theme,
     dark: bool,
@@ -317,17 +450,10 @@ pub(crate) fn root<S: 'static>(
     close: fn(&mut S, &mut Tx),
 ) -> El {
     let (window_width, window_height) = cx.window_size();
-    let card_width = DIALOG_SIZE.0.min(window_width);
-    let card_height = DIALOG_SIZE.1.min(window_height);
+    let card_width = DIALOG_SIZE.0.min(window_width).min(400.0);
+    let card_height = 400.0f32.min(window_height);
     let x = ((window_width - card_width) * 0.5).max(0.0);
     let y = ((window_height - card_height) * 0.5).max(0.0);
-
-    let footer_text = match settings_error {
-        Some(error) => text(error.clone()).font(type_::LABEL).color(rune::oklch(0.68, 0.2, 25.0)).wrap(),
-        None => text(format!("Pick Me {}", env!("CARGO_PKG_VERSION")))
-            .font(type_::LABEL)
-            .color(theme.text_secondary.alpha(0.8)),
-    };
 
     let card = col()
         .key("settings-dialog")
@@ -340,48 +466,9 @@ pub(crate) fn root<S: 'static>(
         .radius(14.0)
         .clip_rounded(14.0)
         .shadow(10.0, 36.0, Color::BLACK.alpha(0.45))
-        .child(
-            row()
-                .h(26.0)
-                .gap(9.0)
-                .center_y()
-                .child(text("Settings").font(type_::TITLE).color(theme.text))
-                .child(spacer())
-                .child(
-                    row()
-                        .key("settings-close")
-                        .role("button")
-                        .label("Close settings")
-                        .focusable(true)
-                        .size(26.0, 26.0)
-                        .center()
-                        .radius(7.0)
-                        .hover(theme.hover)
-                        .on_press_tx(move |state: &mut S, tx| close(state, tx))
-                        .child(icon(&CLOSE_ICON, 15.0).color(theme.text_secondary)),
-                ),
-        )
+        .child(dialog_header(theme, "Settings", close))
         .child(settings_group(theme, dark, settings, apply, toggle))
-        .child(
-            row()
-                .center_y()
-                .child(footer_text)
-                .child(spacer())
-                .child(
-                    row()
-                        .key("settings-done")
-                        .role("button")
-                        .label("Done")
-                        .focusable(true)
-                        .h(32.0)
-                        .px(16.0)
-                        .center()
-                        .radius(8.0)
-                        .fill(tok::accent(0, dark))
-                        .on_press_tx(move |state: &mut S, tx| close(state, tx))
-                        .child(text("Done").font(type_::LABEL).color(Color::WHITE)),
-                ),
-        )
+        .child(dialog_footer(theme, dark, settings_error, true, close))
         .on_background_press_tx(swallow::<S>);
 
     el()
@@ -390,6 +477,25 @@ pub(crate) fn root<S: 'static>(
         .h_full()
         .on_background_press_tx(move |state: &mut S, tx| close(state, tx))
         .child(card.absolute(x, y))
+}
+
+/// The window content: two panes when there is room, one card when there is not. Generic
+/// over the host state so the headless preview can render the same window from the panel.
+pub(crate) fn root<S: 'static>(
+    cx: &mut Cx<S>,
+    theme: tok::Theme,
+    dark: bool,
+    settings: Settings,
+    settings_error: &Option<String>,
+    apply: fn(&mut S, &mut Tx, SegmentAction),
+    toggle: fn(&mut S, &mut Tx),
+    close: fn(&mut S, &mut Tx),
+) -> El {
+    if cx.window_size().0 >= TWO_PANE_WIDTH {
+        two_pane(theme, dark, settings, settings_error, apply, toggle, close)
+    } else {
+        centered(cx, theme, dark, settings, settings_error, apply, toggle, close)
+    }
 }
 
 #[cfg(test)]
@@ -506,9 +612,10 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_the_backdrop_closes_the_window() {
-        // A window larger than the card, as live: the card centres at (200, 100).
-        let mut runtime = Runtime::new(Shell::default(), view, (800.0, 600.0), Env::new(true, 2.0));
+    fn a_click_on_the_backdrop_closes_the_narrow_window() {
+        // Below the two-pane width the card centres at (50, 100) over a transparent
+        // backdrop; a press outside it closes, as before.
+        let mut runtime = Runtime::new(Shell::default(), view, (500.0, 600.0), Env::new(true, 2.0));
         runtime.frame(0.0);
         runtime.pointer_down(10.0, 10.0);
         runtime.pointer_up(10.0, 10.0);
@@ -522,6 +629,22 @@ mod tests {
         let saved = Settings { theme: ThemeMode::Light, default_copy: CopyKind::Rgb, launch_on_startup: true };
         runtime.update(|shell, _tx| shell.sync_settings(saved, None));
         assert_eq!(runtime.state.settings, saved);
+    }
+
+    #[test]
+    fn the_wide_window_shows_the_sidebar_with_the_version_at_the_bottom() {
+        let config_home = temp_config_home("sidebar");
+        let mut shell = Shell::default();
+        shell.config_home = config_home.clone();
+        let mut runtime = Runtime::new(shell, view, DIALOG_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        let nav = rect(&runtime, "nav-general");
+        let version = rect(&runtime, "version-label");
+        assert!(version[1] > nav[1] + nav[3], "the version sits below the navigation");
+        assert!(version[1] + version[3] < DIALOG_SIZE.1, "the version is inside the window");
+        click(&mut runtime, "theme-dark");
+        assert_eq!(runtime.state.settings.theme, ThemeMode::Dark, "the pane's controls still work");
+        let _ = std::fs::remove_dir_all(&config_home);
     }
 
     #[test]
