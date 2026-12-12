@@ -203,7 +203,7 @@ impl Panel {
         if let Some(shell) = &self.shell_handle {
             let settings = self.settings;
             let settings_error = self.settings_error.clone();
-            shell.update(move |shell, _| shell.sync_settings(settings, settings_error));
+            shell.update(move |shell, tx| shell.sync_settings(tx, settings, settings_error));
             shell.open();
         }
     }
@@ -214,7 +214,7 @@ impl Panel {
         if let Some(shell) = &self.shell_handle {
             let settings = self.settings;
             let settings_error = self.settings_error.clone();
-            shell.update(move |shell, _| shell.sync_settings(settings, settings_error));
+            shell.update(move |shell, tx| shell.sync_settings(tx, settings, settings_error));
         }
     }
 

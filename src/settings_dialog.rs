@@ -60,9 +60,14 @@ pub(crate) enum SegmentAction {
 impl Shell {
     /// Take the panel's current settings as the window's snapshot (sent on open and after
     /// every change the panel persists).
-    pub(crate) fn sync_settings(&mut self, settings: Settings, settings_error: Option<String>) {
+    ///
+    /// The change arrives from the panel's update, not from input in this window, and the
+    /// runtime lands such a commit at once unless the handler asks for motion. Ask, so the
+    /// launch switch's knob still slides to its new side.
+    pub(crate) fn sync_settings(&mut self, tx: &mut Tx, settings: Settings, settings_error: Option<String>) {
         self.settings = settings;
         self.settings_error = settings_error;
+        tx.animated();
     }
 
     fn set_theme(&mut self, theme: ThemeMode) {
@@ -739,7 +744,7 @@ mod tests {
     fn syncing_takes_the_panels_snapshot() {
         let mut runtime = Runtime::new(Shell::default(), view, DIALOG_SIZE, Env::new(true, 2.0));
         let saved = Settings { theme: ThemeMode::Light, default_copy: CopyKind::Rgb, launch_on_startup: true };
-        runtime.update(|shell, _tx| shell.sync_settings(saved, None));
+        runtime.update(|shell, tx| shell.sync_settings(tx, saved, None));
         assert_eq!(runtime.state.settings, saved);
     }
 
@@ -758,6 +763,39 @@ mod tests {
         runtime.frame(0.0);
         assert_eq!(runtime.state.settings.theme, ThemeMode::Dark, "the pane's controls still work");
         let _ = std::fs::remove_dir_all(&config_home);
+    }
+
+    /// What the panel would push: the launch-on-startup value the test's fake panel holds.
+    static PUSHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// Stands in for the panel's update: the setting arrives on a poll, not on this window's
+    /// input, as `AppHandle::update` delivers it live.
+    fn poll_pushed_launch(shell: &mut Shell, _t: f64, tx: &mut Tx) -> bool {
+        let on = PUSHED.load(std::sync::atomic::Ordering::SeqCst);
+        if shell.settings.launch_on_startup == on {
+            return false;
+        }
+        let mut settings = shell.settings;
+        settings.launch_on_startup = on;
+        shell.sync_settings(tx, settings, None);
+        true
+    }
+
+    #[test]
+    fn a_push_from_the_panel_slides_the_knob() {
+        let mut runtime = App::new(AppSpec::<Shell> {
+            poll: Some(poll_pushed_launch),
+            ..AppSpec::new("test", DIALOG_SIZE, Shell::default, view)
+        })
+        .headless_runtime(DIALOG_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        let [x0, ..] = rect(&runtime, "thumb");
+        PUSHED.store(true, std::sync::atomic::Ordering::SeqCst);
+        runtime.frame(0.0);
+        runtime.frame(0.008);
+        let [x1, ..] = rect(&runtime, "thumb");
+        assert!(x1 > x0 && x1 < x0 + 8.0, "the pushed setting slides the knob: {x0} -> {x1}");
+        PUSHED.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
     #[test]
