@@ -1,13 +1,13 @@
 #!/bin/sh
 # Install pick-me on Linux from a GitHub release.
 #
-#   sh -c "$(curl -fsSL https://raw.githubusercontent.com/mseptirymen/pick-me/main/install.sh)"
+#   curl -fsSL https://github.com/mseptirymen/pick-me/releases/latest/download/install.sh | sh
 #
 # Environment:
-#   VERSION=0.2.0   install a specific release instead of the latest
+#   VERSION=0.3.0   install a specific release instead of the latest
 #   PREFIX=~/.local/bin   install the binary somewhere else
 #
-# Nothing here needs root. Uninstall with `sh -c ... --uninstall`.
+# Nothing here needs root. Uninstall with `... | sh -s -- --uninstall`.
 set -eu
 
 REPO=mseptirymen/pick-me

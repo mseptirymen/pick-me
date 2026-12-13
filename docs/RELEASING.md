@@ -71,7 +71,7 @@ anything about the app id, socket, or desktop entry moved.
 Re-running the installer *is* the Linux update path, so this also proves upgrades work:
 
 ```sh
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/mseptirymen/pick-me/main/install.sh)"
+curl -fsSL https://github.com/mseptirymen/pick-me/releases/latest/download/install.sh | sh
 pick-me --version   # expect the version you just tagged; the installer also writes the desktop entry
 ```
 

@@ -16,15 +16,22 @@ anywhere on screen.
 Linux, one line:
 
 ```sh
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/mseptirymen/pick-me/main/install.sh)"
+curl -fsSL https://github.com/mseptirymen/pick-me/releases/latest/download/install.sh | sh
 ```
 
-Or fetch the script and read it first — it is about forty lines, and it verifies the download
-against the release's `SHA256SUMS` before installing anything:
+That URL is the script attached to the latest release, so it installs the version it came with. Or
+fetch it and read it first — it verifies the download against the release's `SHA256SUMS` before
+installing anything:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/mseptirymen/pick-me/main/install.sh
+curl -fsSLO https://github.com/mseptirymen/pick-me/releases/latest/download/install.sh
 sh install.sh
+```
+
+Uninstalling is the same line with an argument:
+
+```sh
+curl -fsSL https://github.com/mseptirymen/pick-me/releases/latest/download/install.sh | sh -s -- --uninstall
 ```
 
 Press **Ctrl+Alt+C** (**⌃⌥C** — Control+Option+C — on macOS) to pick from the screen: click any
