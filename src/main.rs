@@ -8,25 +8,117 @@ mod color;
 mod eyedropper;
 mod ipc;
 mod picker;
+mod settings;
+mod settings_dialog;
+mod shortcut;
 
 use rune::{
-    App, AppSpec, Cx, DisplayTarget, El, KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions,
-    OverlayPlacement, OverlaySpec, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, el,
+    App, AppSpec, DisplayTarget, KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions,
+    OverlayPlacement, OverlaySpec, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx,
 };
 
 use crate::color::{Hsv, Rgb};
 use crate::eyedropper::Eyedropper;
 use crate::picker::{CopyKind, PANEL_SIZE, Panel};
+use crate::settings::Settings;
 
 /// The windowless host app: it owns the tray and the global shortcut, and the two overlays do
-/// the visible work.
+/// the visible work. Its primary window is the settings window, opened on demand.
 #[derive(Default)]
 pub(crate) struct Shell {
-    panel: Option<OverlayHandle<Panel>>,
+    pub(crate) panel: Option<OverlayHandle<Panel>>,
+    /// The settings window's snapshot of the panel's settings (the panel is the source of
+    /// truth and pushes after every change).
+    pub(crate) settings: Settings,
+    pub(crate) settings_error: Option<String>,
+    /// Which dropdown is open in the settings window, if any.
+    pub(crate) open_menu: Option<settings_dialog::MenuKind>,
+    pub(crate) config_home: std::path::PathBuf,
+    /// Set when the settings window last closed. Kept for tests and debugging.
+    pub(crate) done: bool,
+    /// The shortcut controller, once it has picked its backend.
+    pub(crate) shortcuts: Option<shortcut::Link>,
+    /// The chord the desktop currently has bound (what the recorder shows).
+    pub(crate) shortcut_applied: Option<rune::Shortcut>,
+    /// A change is with the controller.
+    pub(crate) shortcut_pending: bool,
+    /// The binding is released because the recorder is listening.
+    pub(crate) shortcut_suspended: bool,
+    /// Why the desktop refused or withdrew a chord, shown under the recorder.
+    pub(crate) shortcut_message: Option<String>,
+    pub(crate) shortcut_recorder: rune_kit::ShortcutRecorderState,
+    /// Which settings page is showing.
+    pub(crate) page: settings_dialog::Page,
 }
 
-fn shell_view(_: &Shell, _: &mut Cx<Shell>) -> El {
-    el()
+impl Shell {
+    /// Install the controller link and the chord it bound at startup.
+    pub(crate) fn attach_shortcuts(&mut self, link: shortcut::Link, chord: Option<rune::Shortcut>) {
+        self.shortcuts = Some(link);
+        self.show_shortcut(chord);
+    }
+
+    fn show_shortcut(&mut self, chord: Option<rune::Shortcut>) {
+        self.shortcut_applied = chord.clone();
+        self.settings.shortcut = chord.clone();
+        self.shortcut_recorder = rune_kit::ShortcutRecorderState::new(chord);
+    }
+
+    pub(crate) fn on_shortcut_event(&mut self, event: shortcut::ShortcutEvent) {
+        match event {
+            shortcut::ShortcutEvent::Applied(chord) => {
+                let changed = self.shortcut_applied != chord;
+                self.shortcut_pending = false;
+                self.shortcut_message = None;
+                self.show_shortcut(chord.clone());
+                if changed {
+                    self.set_shortcut(chord);
+                }
+            }
+            shortcut::ShortcutEvent::Denied { message } => {
+                self.shortcut_pending = false;
+                self.shortcut_message = Some(message);
+                let applied = self.shortcut_applied.clone();
+                self.show_shortcut(applied);
+            }
+            shortcut::ShortcutEvent::Revoked(message) => {
+                self.shortcut_message = Some(message);
+                // Nothing is bound now: let the same chord be recorded again.
+                self.shortcut_recorder.mark_unregistered();
+            }
+        }
+    }
+
+    /// Release the global chord while the recorder listens, so the very chord it is meant to
+    /// record reaches the field instead of starting a pick, and put the current chord back
+    /// once recording ends (unless a change is on its way to the controller).
+    pub(crate) fn sync_shortcut_suspension(&mut self) {
+        let recording = self.shortcut_recorder.is_recording();
+        let Some(link) = self.shortcuts.clone() else {
+            return;
+        };
+        if recording && !self.shortcut_suspended {
+            link.suspend();
+            self.shortcut_suspended = true;
+        } else if !recording && self.shortcut_suspended && !self.shortcut_pending {
+            link.resume(self.shortcut_applied.clone());
+            self.shortcut_suspended = false;
+        }
+    }
+
+    /// Persist an accepted chord through the panel when one is attached, as the other
+    /// settings do.
+    fn set_shortcut(&mut self, chord: Option<rune::Shortcut>) {
+        match &self.panel {
+            Some(panel) => {
+                let panel = panel.clone();
+                panel.update(move |panel, _| panel.set_shortcut(chord));
+            }
+            None => {
+                picker::persist_settings(&self.settings, &mut self.settings_error, &self.config_home);
+            }
+        }
+    }
 }
 
 fn noop(_: &mut Panel) {}
@@ -39,6 +131,10 @@ fn error_scene(panel: &mut Panel) {
     panel.notice = Some("Screen capture unavailable — install grim, spectacle, or import.".into());
 }
 
+fn settings_scene(panel: &mut Panel) {
+    panel.show_settings = true;
+}
+
 fn is_headless(args: &[String]) -> bool {
     args.iter().any(|arg| {
         matches!(
@@ -46,6 +142,36 @@ fn is_headless(args: &[String]) -> bool {
             "--snap" | "--tree" | "--script" | "--list-scenes" | "--list-windows" | "--trace" | "--strip" | "--video" | "--html" | "--desktop"
         )
     })
+}
+
+pub(crate) fn shell_page(shell: &mut Shell, tx: &mut Tx, page: settings_dialog::Page) {
+    shell.page = page;
+    // A page switch is navigation, not a layout change to watch: land it in one frame.
+    tx.instant();
+    // A page switch is navigation, not a layout change to watch: land it in one frame.
+}
+
+pub(crate) fn shell_record_shortcut(shell: &mut Shell, chord: Option<&rune::Shortcut>, _tx: &mut Tx) -> Result<(), rune::ShortcutError> {
+    if shell.shortcut_pending || shell.shortcuts.is_none() {
+        return Err(rune::ShortcutError::NotRunning);
+    }
+    if let Some(link) = &shell.shortcuts {
+        link.set(chord.cloned());
+        shell.shortcut_pending = true;
+        shell.shortcut_message = None;
+    }
+    Ok(())
+}
+
+pub(crate) fn shell_shortcut_recorder(shell: &mut Shell) -> &mut rune_kit::ShortcutRecorderState {
+    &mut shell.shortcut_recorder
+}
+
+/// The settings window's poll: notice the recorder starting or ending, so the global chord is
+/// out of the way while it captures and back afterwards.
+fn settings_poll(shell: &mut Shell, _time: f64, _tx: &mut Tx) -> bool {
+    shell.sync_shortcut_suspension();
+    false
 }
 
 fn open_shortcut(shell: &mut Shell, _tx: &mut Tx) {
@@ -144,21 +270,50 @@ fn preview() {
     let spec = AppSpec::<Panel> {
         poll: Some(picker::poll),
         on_key: Some(picker::on_key),
-        scenes: &[("default", noop), ("copied", copied_scene), ("error", error_scene)],
-        ..AppSpec::new("Pick Me", PANEL_SIZE, Panel::default, picker::view)
+        scenes: &[("default", noop), ("copied", copied_scene), ("error", error_scene), ("settings", settings_scene)],
+        ..AppSpec::new("Pick Me", PANEL_SIZE, Panel::loaded, picker::view)
     };
     rune::run(spec);
 }
 
 fn run(command: Option<&'static str>) {
+    // Load the saved settings once, here: the panel starts from them, and a launch-on-startup
+    // entry is refreshed so it points at the binary that is running now (an install location
+    // can change between logins).
+    let config_home = desktop::config_home();
+    let mut saved = settings::Settings::load(&config_home);
+    if desktop::autostart_enabled(&config_home) {
+        saved.launch_on_startup = true;
+    }
+    if saved.launch_on_startup {
+        match std::env::current_exe() {
+            Ok(exe) => {
+                if let Err(err) = desktop::set_autostart(&exe, &config_home, true) {
+                    eprintln!("pick-me: could not refresh the autostart entry: {err}");
+                }
+            }
+            Err(err) => eprintln!("pick-me: could not find the app executable: {err}"),
+        }
+    }
+
+    // The Shell's primary window is the settings window: hidden while the app runs in the
+    // tray, opened on demand from the panel's gear button.
     let spec = AppSpec::<Shell> {
-        ..AppSpec::new("Pick Me", (1.0, 1.0), Shell::default, shell_view)
+        min_size: Some((420.0, 280.0)),
+        on_key: Some(settings_dialog::on_key),
+        poll: Some(settings_poll),
+        ..AppSpec::new("Pick Me Settings", settings_dialog::DIALOG_SIZE, Shell::default, settings_dialog::view)
     };
     let mut app = App::new(spec)
         .windowless()
         .accessory()
         .keep_running()
-        .global_shortcut_named("ctrl+alt+c", "open-picker", "Pick a color from the screen", open_shortcut);
+        .float_on_open()
+        .on_close(settings_dialog::on_close);
+    app.handle().set_color_scheme(saved.theme.color_scheme());
+    // The app owns the shortcut: the controller binds it while the app runs and releases it
+    // when the process ends.
+    shortcut::start(app.handle(), saved.shortcut.clone());
 
     let panel_overlay = app.overlay(
         OverlaySpec::new("panel", PANEL_SIZE, picker::view)
@@ -173,7 +328,7 @@ fn run(command: Option<&'static str>) {
             })
             .on_key(picker::on_key)
             .poll(picker::poll),
-        Panel::with_startup(command),
+        Panel::with_settings(saved, config_home, command),
     );
 
     let eyedropper = app.overlay(
@@ -199,6 +354,9 @@ fn run(command: Option<&'static str>) {
     let eyedropper_for_panel = eyedropper.clone();
     panel_overlay.update(move |panel, _| panel.attach_eyedropper(eyedropper_for_panel.clone()));
 
+    let shell_for_panel = app.handle();
+    panel_overlay.update(move |panel, _| panel.attach_shell_handle(shell_for_panel.clone()));
+
     let shell_panel = panel_overlay.clone();
     app.handle().update(move |shell, _| shell.panel = Some(shell_panel.clone()));
 
@@ -213,7 +371,10 @@ fn run(command: Option<&'static str>) {
             TrayEvent::Menu(id) => match id.as_str() {
                 "open" => tray_panel.update(|panel, tx| panel.show(tx)),
                 "pick" => tray_panel.update(|panel, tx| panel.start_eyedropper(tx)),
-                "copy" => tray_panel.update(|panel, tx| panel.copy(CopyKind::Hex, tx)),
+                "copy" => tray_panel.update(|panel, tx| {
+                    let kind = panel.settings.default_copy;
+                    panel.copy(kind, tx);
+                }),
                 "quit" => tray_app.quit(),
                 _ => {}
             },
@@ -257,7 +418,7 @@ fn tray_menu() -> Vec<TrayItem> {
         TrayItem::action("open", "Open Pick Me"),
         TrayItem::action("pick", "Pick from Screen"),
         TrayItem::Separator,
-        TrayItem::action("copy", "Copy Current Hex"),
+        TrayItem::action("copy", "Copy Current Color"),
         TrayItem::Separator,
         TrayItem::action("quit", "Quit"),
     ]

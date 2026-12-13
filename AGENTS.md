@@ -33,20 +33,28 @@ The app also has a single-instance socket: `pick-me --toggle`, `--open`, `--pick
 running instance instead of starting another copy.
 
 On Wayland the global shortcut needs the desktop entry installed under
-`~/.local/share/applications`; without it the portal declines the shortcut. The installer writes
-it (via `--install-desktop-entry`); a source build needs to run that command too.
-
-On Hyprland 0.57+ the portal registers the action but ignores the preferred chord. Bind it in the
-Lua config, or bind `--toggle`:
-
-```lua
-hl.bind("CTRL + ALT + C", hl.dsp.exec_cmd("/path/to/pick-me --toggle"))
-```
+`~/.local/share/applications`; without it a desktop's shortcut portal declines the registration.
+The installer writes it (via `--install-desktop-entry`); a source build needs to run that command
+too.
 
 ## Shortcut safety
 
-The shortcut is `ctrl+alt+c` (Control+Option+C on macOS), a literal Control chord on both platforms
-rather than Cmd on macOS. Do not change it to a Cmd/`mod` chord without checking macOS menu conflicts.
+The shortcut is the app's own. On Hyprland it is bound through the compositor's
+`xx_hotkey_manager_v1` (client-managed hotkeys: the app commits the chord and the binding dies with
+its connection); elsewhere through rune's global shortcut (the portal on GNOME/KDE, a real grab on
+X11/macOS/Windows). The chord lives in `settings.txt` as `shortcut=` and is changed on the settings
+window's Shortcuts page. No compositor configuration is written, and the chord does nothing while
+the app is not running. A compositor bind that execs `pick-me --toggle` for the same chord fires
+twice now that the app owns it; remove it (Hyprland's denial message names the conflicting bind).
+
+The default is `ctrl+alt+c` (Control+Option+C on macOS), a literal Control chord on both platforms
+rather than Cmd on macOS. Do not change the default to a Cmd/`mod` chord without checking macOS
+menu conflicts. A user-chosen chord is theirs; the recorder requires a non-latching modifier.
+
+The compositor matches a chord by keysym across every layout group, while Pick Me's chords are
+physical US positions. On a non-US layout a chord can therefore land on the key that produces that
+symbol, and a chord whose keysym no group produces stays bound without firing; the recorder accepts
+the chord, so document it rather than promising a physical key.
 
 The shortcut starts the screen eyedropper, not the panel: a click copies the picked HEX and opens the
 panel with that color, and a second press cancels a pick in progress. `--toggle` shares that path;
@@ -58,6 +66,37 @@ Distribution is Linux-only, through GitHub releases. The tag push is the release
 `Cargo.toml`, wait for CI on `main` to pass, then tag. `.github/workflows/binaries.yml` runs on
 the tag itself and uploads tarballs, `SHA256SUMS` and `install.sh` to the release. See
 `docs/RELEASING.md` for the whole cycle.
+
+## Settings
+
+Settings live in `$XDG_CONFIG_HOME/pick-me/settings.txt` (`theme`, `default_copy`,
+`launch_on_startup` as `key=value` lines; tolerant reader in `src/settings.rs`). The gear button
+(top right of the panel) hides the picker and opens the settings window: the Shell's primary
+window, shown on demand over the undimmed desktop like Hex's (`src/settings_dialog.rs`). At 560pt
+wide and up it is two-pane — a sidebar (General is the only page so far; the version sits at its
+bottom) beside the settings group — and narrower windows fall back to the single card. Appearance
+and default copy format are dropdowns: rune-kit `Select`s (inline in the wide layout, field in the
+narrow) driven by an `open_menu` state on the host, mounted into a layer above the pane — Hex's
+pattern. `Kit::neutral` derives from `rune::tok`, so kit components match the panel's tokens. The panel
+stays the source of truth: choices are forwarded to it, it persists them, and pushes each result
+back as the window's snapshot; theme changes also set the app color scheme so the window's native
+chrome follows. Changes apply and save immediately; a failed save shows in the window footer
+instead of failing silently, and a failed autostart write leaves the switch unchanged.
+
+Launch on startup is an XDG autostart entry (`$XDG_CONFIG_HOME/autostart/dev.mich.pick-me.desktop`
+with a bare `Exec`, so login lands in the tray). `main` refreshes it at startup when the setting is
+on, so it always points at the running binary. The default copy format governs the automatic copies
+(screen pick, the copy shortcut, tray and socket `copy`); the per-row Copy chips stay literal.
+
+Closing the window any way (native ×, Done, Escape) returns to the picker via `App::on_close`. The
+headless preview has no Shell window to open, so its `settings` scene renders the same window
+content from the panel instead.
+
+Because every change reaches the window as a panel push (`AppHandle::update`), rune counts it as a
+commit this window's input did not cause and lands it at once. `Shell::sync_settings` calls
+`Tx::animated()` for that reason; without it the launch switch's knob jumps to its new side instead
+of sliding. A headless `Runtime::update` hides this — reproduce it with an `AppSpec::poll` that
+syncs, as `a_push_from_the_panel_slides_the_knob` does.
 
 ## Desktop entry
 

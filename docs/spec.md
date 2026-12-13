@@ -49,22 +49,19 @@ pick-me --open     # show the panel
 pick-me --pick     # start the screen eyedropper
 ```
 
-This makes a compositor binding reliable:
+These remain the manual fallbacks, but the app now owns its shortcut and is bound to
+`ctrl+alt+c` by default, changeable on the settings window's **Shortcuts** page
+(`shortcut=` in `settings.txt`). On Hyprland 0.57+ the app binds it through the compositor's
+client-managed hotkeys (`xx_hotkey_manager_v1`): the chord is committed by the app, a denied
+commit leaves the previous chord bound, and the binding is released when the app exits — so the
+shortcut does nothing while Pick Me is not running and no compositor configuration is written.
+A compositor bind that execs `pick-me --toggle` for the same chord would fire twice; remove it,
+and Hyprland's denial message then names the conflicting bind.
 
-```lua
--- Hyprland 0.57+ (Lua)
-hl.bind("CTRL + ALT + C", hl.dsp.exec_cmd("/path/to/pick-me --toggle"))
-```
-
-Hyprland's GlobalShortcuts portal registers `dev.mich.pick-me:open-picker` but ignores the
-preferred chord, so the built-in shortcut does not fire until bound there. `hyprctl globalshortcuts`
-lists the action while the app runs; bind it with `hl.dsp.global(...)` if preferred.
-
-The built-in global shortcut is `ctrl+alt+c` (⌃⌥C — Control+Option+C — on macOS, Ctrl+Alt+C
-elsewhere). The app sets its desktop id with `rune::set_app_id`, and on Wayland the GlobalShortcuts
-portal needs the bundled `packaging/dev.mich.pick-me.desktop` installed; without a desktop entry
-the portal declines the shortcut. If the shortcut is still declined, the tray and the IPC commands
-work.
+Elsewhere the chord goes through rune's global shortcut: the GlobalShortcuts portal on Wayland
+desktops that honour it (which needs the bundled `packaging/dev.mich.pick-me.desktop` installed),
+a direct grab on X11/macOS/Windows. The app sets its desktop id with `rune::set_app_id`. If a
+desktop still declines the chord, the tray and the IPC commands above work.
 
 ## Picker
 
@@ -129,7 +126,8 @@ hooks and no per-OS sampling API.
 ## Known limits
 
 - Wayland window placement is compositor-controlled; the overlay path is what makes the card anchor
-  at the top. The GlobalShortcuts portal may decline the built-in shortcut on some desktops.
+  at the top. A desktop that honours neither the client-managed hotkey protocol nor the
+  GlobalShortcuts portal declines the shortcut; the tray and the IPC commands still work.
 - Capture tool availability varies: `grim` on wlroots/Hyprland, `spectacle` on KDE, ImageMagick on
   X11. macOS needs Screen Recording permission.
 - One display (the primary) is captured.

@@ -7,7 +7,7 @@
 use rune::{AppHandle, OverlayHandle};
 
 use crate::Shell;
-use crate::picker::{CopyKind, Panel};
+use crate::picker::Panel;
 
 /// The command a launch asks for, if any.
 pub fn command_from_args() -> Option<&'static str> {
@@ -64,7 +64,10 @@ pub fn serve(app: AppHandle<Shell>, panel: OverlayHandle<Panel>) {
                     "open" => panel.update(|panel, tx| crate::picker::run_command(panel, "open", tx)),
                     "pick" => panel.update(|panel, tx| crate::picker::run_command(panel, "pick", tx)),
                     "toggle" => panel.update(|panel, tx| crate::picker::run_command(panel, "toggle", tx)),
-                    "copy" => panel.update(|panel, tx| panel.copy(CopyKind::Hex, tx)),
+                    "copy" => panel.update(|panel, tx| {
+                        let kind = panel.settings.default_copy;
+                        panel.copy(kind, tx);
+                    }),
                     "quit" => {
                         app.quit();
                         break;
