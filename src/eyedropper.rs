@@ -1,5 +1,6 @@
 //! The full-screen picking overlay: a frozen screenshot, a crosshair, a magnifier and a live
-//! hex readout. A click commits the pixel; Escape aborts the pick and closes the picker.
+//! color readout in the default copy format. A click commits the pixel; Escape aborts the pick
+//! and closes the picker.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,7 +13,7 @@ use rune::{
 
 use crate::capture::Capture;
 use crate::color::Rgb;
-use crate::picker::Panel;
+use crate::picker::{CopyKind, Panel};
 
 const LOUPE: f32 = 120.0;
 const ZOOM: f32 = 10.0;
@@ -30,6 +31,8 @@ pub struct Eyedropper {
     pick_counter: Option<Arc<AtomicU64>>,
     /// The last committed pick, kept for tests and debugging.
     pub last_pick: Option<Rgb>,
+    /// The format shown in the live color chip, following the panel's default copy format.
+    default_copy: CopyKind,
 }
 
 impl Eyedropper {
@@ -49,6 +52,7 @@ impl Eyedropper {
             handle: None,
             pick_counter: None,
             last_pick: None,
+            default_copy: CopyKind::Hex,
         }
     }
 
@@ -58,6 +62,11 @@ impl Eyedropper {
 
     pub fn share_pick_counter(&mut self, counter: Arc<AtomicU64>) {
         self.pick_counter = Some(counter);
+    }
+
+    /// Follow the panel's default copy format in the live color chip.
+    pub fn set_default_copy(&mut self, kind: CopyKind) {
+        self.default_copy = kind;
     }
 
     /// Show `capture` for the pick numbered `generation`. Returns `false` without showing
@@ -206,11 +215,16 @@ pub fn view(eyedropper: &Eyedropper, cx: &mut Cx<Eyedropper>) -> El {
         .border(2.0, Color::BLACK.alpha(0.55))
         .child(loupe);
 
-    let chip_x = (x + 20.0).min(width - 120.0).max(8.0);
+    let chip_width = match eyedropper.default_copy {
+        CopyKind::Hex => 112.0,
+        CopyKind::Rgb => 132.0,
+        CopyKind::Hsl => 152.0,
+    };
+    let chip_x = (x + 20.0).min(width - chip_width - 8.0).max(8.0);
     let chip_y = (y - 46.0).max(8.0);
     let chip = row()
         .absolute(chip_x, chip_y)
-        .w(112.0)
+        .w(chip_width)
         .h(26.0)
         .px(8.0)
         .gap(6.0)
@@ -219,7 +233,12 @@ pub fn view(eyedropper: &Eyedropper, cx: &mut Cx<Eyedropper>) -> El {
         .fill(Color::BLACK.alpha(0.72))
         .border(1.0, Color::WHITE.alpha(0.18))
         .child(el().size(12.0, 12.0).radius(3.0).fill(rgb.to_rune()))
-        .child(text(rgb.hex()).font(type_::MONO_CAPTION).color(Color::WHITE));
+        .child(
+            text(eyedropper.default_copy.value(rgb))
+                .key("color-preview")
+                .font(type_::MONO_CAPTION)
+                .color(Color::WHITE),
+        );
 
     let hint_width = 292.0;
     let hint = row()
@@ -301,6 +320,31 @@ mod tests {
         eyedropper.rgba = Arc::new(rgba);
         eyedropper.image = (n, n);
         eyedropper
+    }
+
+    #[test]
+    fn the_live_chip_shows_the_default_copy_format() {
+        let mut state = preview_state();
+        state.cursor = Some((100.0, 300.0));
+        let mut runtime = Runtime::new(state, view, (1000.0, 700.0), Env::new(true, 1.0));
+        runtime.frame(0.0);
+        let preview = |runtime: &Runtime<Eyedropper>| {
+            runtime
+                .elements()
+                .into_iter()
+                .find(|element| element.key.as_deref() == Some("color-preview"))
+                .and_then(|element| element.text)
+                .expect("the live color preview is drawn")
+        };
+        assert_eq!(preview(&runtime), "#FF0000", "hex shows by default");
+
+        runtime.update(|eye, _| eye.set_default_copy(crate::picker::CopyKind::Rgb));
+        runtime.frame(0.0);
+        assert_eq!(preview(&runtime), "255, 0, 0", "the chip follows RGB");
+
+        runtime.update(|eye, _| eye.set_default_copy(crate::picker::CopyKind::Hsl));
+        runtime.frame(0.0);
+        assert_eq!(preview(&runtime), "0°, 100%, 50%", "the chip follows HSL");
     }
 
     #[test]

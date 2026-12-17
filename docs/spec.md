@@ -83,7 +83,8 @@ into the screenshot. The eyedropper overlay then shows the
 frozen frame. A pick cancelled while its capture is still running drops that capture instead
 of showing it late.
 
-- Pointer moves drive a crosshair, a magnifier loupe (a cropped `pixels_wrap`) and a live hex chip.
+- Pointer moves drive a crosshair, a magnifier loupe (a cropped `pixels_wrap`) and a live color
+  chip showing the default copy format.
 - A click samples the RGBA buffer, copies the picked HEX to the clipboard, hides the overlay and
   opens the panel with that color.
 - Pressing the shortcut again cancels a pick in progress, and so does Escape — both close the

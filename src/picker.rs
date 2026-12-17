@@ -74,7 +74,7 @@ impl CopyKind {
         }
     }
 
-    fn value(self, rgb: Rgb) -> String {
+    pub(crate) fn value(self, rgb: Rgb) -> String {
         match self {
             Self::Hex => rgb.hex(),
             Self::Rgb => rgb.rgb_text(),
@@ -205,7 +205,11 @@ impl Panel {
 
     pub fn attach_eyedropper(&mut self, overlay: OverlayHandle<Eyedropper>) {
         let counter = self.pick_counter.clone();
-        overlay.update(move |eyedropper, _| eyedropper.share_pick_counter(counter));
+        let copy = self.settings.default_copy;
+        overlay.update(move |eyedropper, _| {
+            eyedropper.share_pick_counter(counter);
+            eyedropper.set_default_copy(copy);
+        });
         self.eyedropper = Some(overlay);
     }
 
@@ -433,9 +437,13 @@ impl Panel {
         }
     }
 
-    /// Apply the default copy format and save it.
+    /// Apply the default copy format and save it, keeping the live eyedropper chip in sync.
     pub fn set_default_copy(&mut self, kind: CopyKind) {
         self.settings.default_copy = kind;
+        if let Some(overlay) = &self.eyedropper {
+            let overlay = overlay.clone();
+            overlay.update(move |eyedropper, _| eyedropper.set_default_copy(kind));
+        }
         self.persist();
     }
 

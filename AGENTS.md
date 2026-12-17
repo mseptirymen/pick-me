@@ -92,8 +92,8 @@ instead of failing silently, and a failed autostart write leaves the switch unch
 Launch on startup is an XDG autostart entry (`$XDG_CONFIG_HOME/autostart/dev.mich.pick-me.desktop`
 with a bare `Exec`, so login lands in the tray). `main` refreshes it at startup when the setting is
 on, so it always points at the running binary. The default copy format governs the automatic copies
-(screen pick, the copy shortcut, tray and socket `copy`) and the panel's top color preview; the
-per-row Copy chips stay literal.
+(screen pick, the copy shortcut, tray and socket `copy`), the panel's top color preview, and the
+eyedropper's live chip; the per-row Copy chips stay literal.
 
 Closing the window any way (native ×, Done, Escape) returns to the picker via `App::on_close`. The
 headless preview has no Shell window to open, so its `settings` scene renders the same window
