@@ -20,6 +20,7 @@ use crate::{Shell, shell_page, shell_record_shortcut, shell_shortcut_recorder};
 use crate::picker::{CopyKind, apply_launch_on_startup, persist_settings};
 use crate::shortcut::Action;
 use crate::settings::{Settings, ThemeMode};
+use crate::update::UpdateState;
 
 /// The settings window's size: a sidebar plus the General pane.
 pub const DIALOG_SIZE: (f32, f32) = (648.0, 420.0);
@@ -70,6 +71,12 @@ static CLOSE_ICON: Icon = Icon {
     body: r#"<path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
 
+static REFRESH_ICON: Icon = Icon {
+    name: "settings-refresh",
+    view: 24.0,
+    body: r#"<path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
 /// Which settings page the window shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Page {
@@ -103,6 +110,13 @@ pub(crate) struct ShortcutView<'a> {
     pub(crate) linked: bool,
 }
 
+/// What the footer's update controls need from the window's state.
+#[derive(Clone, Copy)]
+pub(crate) struct UpdateView<'a> {
+    pub(crate) state: &'a UpdateState,
+    pub(crate) modal: bool,
+}
+
 /// The window's callbacks, grouped so the page functions stay readable.
 pub(crate) struct Host<S> {
     pub(crate) apply: fn(&mut S, &mut Tx, SegmentAction),
@@ -113,6 +127,8 @@ pub(crate) struct Host<S> {
     pub(crate) go: fn(&mut S, &mut Tx, Page),
     pub(crate) record: fn(&mut S, Action, Option<&Shortcut>, &mut Tx) -> Result<(), ShortcutError>,
     pub(crate) access: fn(&mut S, Action) -> &mut ShortcutRecorderState,
+    pub(crate) check_updates: fn(&mut S, &mut Tx),
+    pub(crate) open_update: fn(&mut S, &mut Tx),
 }
 
 // fn pointers are Copy whatever the state type is, so the host is too.
@@ -212,6 +228,14 @@ fn shell_close_menu(shell: &mut Shell) {
     shell.open_menu = None;
 }
 
+fn shell_check_updates(shell: &mut Shell, _tx: &mut Tx) {
+    shell.start_update_check(true);
+}
+
+fn shell_open_update(shell: &mut Shell, _tx: &mut Tx) {
+    shell.open_update_modal();
+}
+
 pub fn on_key(shell: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
     match event.key {
         Key::Escape => {
@@ -246,6 +270,8 @@ pub fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
         go: shell_page,
         record: shell_record_shortcut,
         access: shell_shortcut_recorder,
+        check_updates: shell_check_updates,
+        open_update: shell_open_update,
     };
     let shortcut = ShortcutView {
         page: shell.page,
@@ -261,7 +287,8 @@ pub fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
         },
         linked: shell.shortcuts.is_some(),
     };
-    root(cx, tok::theme(dark), dark, shell.settings.clone(), &shell.settings_error, shell.open_menu, shortcut, host)
+    let update = UpdateView { state: &shell.update_state, modal: shell.update_modal };
+    root(cx, tok::theme(dark), dark, shell.settings.clone(), &shell.settings_error, shell.open_menu, update, shortcut, host)
 }
 
 /// The launch-on-startup switch: rune-kit's compact switch, rounded by the kit's metrics.
@@ -596,9 +623,88 @@ fn close_button<S: 'static>(theme: tok::Theme, close: fn(&mut S, &mut Tx)) -> El
         .child(icon(&CLOSE_ICON, 15.0).color(theme.text_secondary))
 }
 
-/// The window footer: a save error at the left when there is one (and, in the narrow
-/// layout, the version). Closing is the header's × or Escape — no Done button.
-fn dialog_footer(theme: tok::Theme, settings_error: &Option<String>, show_version: bool) -> El {
+fn update_check_button<S: 'static>(theme: tok::Theme, busy: bool, host: Host<S>) -> El {
+    row()
+        .key("update-check")
+        .role("button")
+        .label("Check for updates")
+        .focusable(true)
+        .disabled(busy)
+        .size(20.0, 20.0)
+        .center()
+        .radius(5.0)
+        .hover(theme.hover)
+        .on_press_tx(move |state: &mut S, tx: &mut Tx| (host.check_updates)(state, tx))
+        .child(icon(&REFRESH_ICON, 13.0).color(theme.text_secondary))
+}
+
+fn update_action_button<S: 'static>(key: &'static str, label: String, theme: tok::Theme, on_press: fn(&mut S, &mut Tx)) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .focusable(true)
+        .h(24.0)
+        .px(9.0)
+        .center()
+        .radius(6.0)
+        .fill(theme.control_track)
+        .hover(theme.hover)
+        .on_press_tx(move |state: &mut S, tx: &mut Tx| on_press(state, tx))
+        .child(text(label).font(type_::LABEL).color(theme.text))
+}
+
+fn update_progress_text(state: &UpdateState) -> String {
+    match state {
+        UpdateState::Downloading(release) => format!("Downloading {}…", release.version),
+        UpdateState::Installing(_) => "Installing…".to_owned(),
+        UpdateState::Restarting(_) => "Restarting…".to_owned(),
+        _ => String::new(),
+    }
+}
+
+fn update_footer_lines<S: 'static>(theme: tok::Theme, update: &UpdateView<'_>, host: Host<S>) -> Vec<El> {
+    let mut lines = Vec::new();
+    match update.state {
+        UpdateState::Checking { .. } => lines.push(
+            text("Checking…".to_owned())
+                .key("update-status")
+                .font(type_::LABEL)
+                .color(theme.text_secondary),
+        ),
+        UpdateState::UpToDate => lines.push(
+            text("Up to date".to_owned())
+                .key("update-status")
+                .font(type_::LABEL)
+                .color(theme.text_secondary),
+        ),
+        UpdateState::Available(release) => lines.push(update_action_button(
+            "update-available",
+            format!("Update to {}", release.version),
+            theme,
+            host.open_update,
+        )),
+        UpdateState::Failed { message, manual: true, release: None } => lines.push(
+            text(message.clone())
+                .key("update-status")
+                .font(type_::LABEL)
+                .color(rune::oklch(0.68, 0.2, 25.0))
+                .wrap(),
+        ),
+        UpdateState::Downloading(_) | UpdateState::Installing(_) | UpdateState::Restarting(_) => lines.push(
+            text(update_progress_text(update.state))
+                .key("update-status")
+                .font(type_::LABEL)
+                .color(theme.text_secondary),
+        ),
+        _ => {}
+    }
+    lines
+}
+
+/// The window footer: a save error at the left when there is one. Closing is the header's ×
+/// or Escape — no Done button.
+fn dialog_footer(theme: tok::Theme, settings_error: &Option<String>) -> El {
     match settings_error {
         Some(error) => row().child(
             text(error.clone())
@@ -607,15 +713,43 @@ fn dialog_footer(theme: tok::Theme, settings_error: &Option<String>, show_versio
                 .wrap()
                 .grow(1.0),
         ),
-        None if show_version => row().child(
-            text(format!("Pick Me {}", env!("CARGO_PKG_VERSION")))
-                .key("settings-footer")
-                .font(type_::LABEL)
-                .color(theme.text_secondary.alpha(0.8))
-                .grow(1.0),
-        ),
         None => el(),
     }
+}
+
+/// The narrow layout's footer: the version/update controls and any update action or message.
+fn narrow_footer<S: 'static>(
+    theme: tok::Theme,
+    settings_error: &Option<String>,
+    update: UpdateView<'_>,
+    host: Host<S>,
+) -> El {
+    if let Some(error) = settings_error {
+        return row().child(
+            text(error.clone())
+                .font(type_::LABEL)
+                .color(rune::oklch(0.68, 0.2, 25.0))
+                .wrap()
+                .grow(1.0),
+        );
+    }
+    let mut footer = col().gap(4.0).child(
+        row()
+            .gap(6.0)
+            .center_y()
+            .child(
+                text(format!("Pick Me {}", env!("CARGO_PKG_VERSION")))
+                    .key("settings-footer")
+                    .font(type_::LABEL)
+                    .color(theme.text_secondary.alpha(0.8))
+                    .grow(1.0),
+            )
+            .child(update_check_button(theme, update.state.is_busy(), host)),
+    );
+    for line in update_footer_lines(theme, &update, host) {
+        footer = footer.child(line);
+    }
+    footer
 }
 
 /// A sidebar row: a page's icon and name, highlighted while it is the page shown.
@@ -654,8 +788,9 @@ fn page_chip<S: 'static>(key: &'static str, label: &'static str, selected: bool,
         .child(text(label).font(type_::LABEL).color(if selected { theme.text } else { theme.text_secondary }))
 }
 
-/// The navigation sidebar: General and Shortcuts, with the app version pinned at the bottom.
-fn sidebar<S: 'static>(theme: tok::Theme, host: Host<S>, page: Page) -> El {
+/// The navigation sidebar: General and Shortcuts, with the app version and update controls
+/// pinned at the bottom.
+fn sidebar<S: 'static>(theme: tok::Theme, update: UpdateView<'_>, host: Host<S>, page: Page) -> El {
     col()
         .key("settings-sidebar")
         .w(SIDEBAR_WIDTH)
@@ -668,14 +803,25 @@ fn sidebar<S: 'static>(theme: tok::Theme, host: Host<S>, page: Page) -> El {
         .child(spacer())
         .child(
             col()
-                .gap(2.0)
-                .child(text("Pick Me").key("app-name").font(type_::BODY).color(theme.text))
+                .gap(4.0)
                 .child(
-                    text(format!("v{}", env!("CARGO_PKG_VERSION")))
-                        .key("version-label")
-                        .font(type_::LABEL)
-                        .color(theme.text_secondary.alpha(0.8)),
-                ),
+                    col()
+                        .gap(2.0)
+                        .child(text("Pick Me").key("app-name").font(type_::BODY).color(theme.text))
+                        .child(
+                            row()
+                                .gap(4.0)
+                                .center_y()
+                                .child(
+                                    text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                                        .key("version-label")
+                                        .font(type_::LABEL)
+                                        .color(theme.text_secondary.alpha(0.8)),
+                                )
+                                .child(update_check_button(theme, update.state.is_busy(), host)),
+                        ),
+                )
+                .children(update_footer_lines(theme, &update, host)),
         )
 }
 
@@ -687,6 +833,7 @@ fn two_pane<S: 'static>(
     settings: Settings,
     settings_error: &Option<String>,
     open_menu: Option<MenuKind>,
+    update: UpdateView<'_>,
     shortcut: &ShortcutView<'_>,
     host: Host<S>,
 ) -> El {
@@ -695,7 +842,7 @@ fn two_pane<S: 'static>(
         .w_full()
         .h_full()
         .fill(theme.card)
-        .child(sidebar(theme, host, shortcut.page))
+        .child(sidebar(theme, update, host, shortcut.page))
         .child(el().w(1.0).h_full().fill(theme.separator))
         .child(
             col()
@@ -706,7 +853,7 @@ fn two_pane<S: 'static>(
                 .child(dialog_header(theme, shortcut.page.title(), host.close))
                 .child(el().h(1.0).w_full().fill(theme.separator))
                 .child(page_body(shortcut.page, kit, layer, theme, settings, open_menu, shortcut, host, true, 0.0))
-                .child(dialog_footer(theme, settings_error, false)),
+                .child(dialog_footer(theme, settings_error)),
         )
         .on_background_press_tx(swallow::<S>)
 }
@@ -722,12 +869,13 @@ fn centered<S: 'static>(
     settings: Settings,
     settings_error: &Option<String>,
     open_menu: Option<MenuKind>,
+    update: UpdateView<'_>,
     shortcut: &ShortcutView<'_>,
     host: Host<S>,
 ) -> El {
     let (window_width, window_height) = cx.window_size();
     let card_width = DIALOG_SIZE.0.min(window_width).min(400.0);
-    let card_height = 384.0f32.min(window_height);
+    let card_height = DIALOG_SIZE.1.min(window_height);
     let x = ((window_width - card_width) * 0.5).max(0.0);
     let y = ((window_height - card_height) * 0.5).max(0.0);
 
@@ -754,7 +902,7 @@ fn centered<S: 'static>(
                 .child(close_button(theme, host.close)),
         )
         .child(page_body(shortcut.page, kit, layer, theme, settings, open_menu, shortcut, host, false, card_width - 40.0))
-        .child(dialog_footer(theme, settings_error, true))
+        .child(narrow_footer(theme, settings_error, update, host))
         .on_background_press_tx(swallow::<S>);
 
     el()
@@ -775,6 +923,7 @@ pub(crate) fn root<S: 'static>(
     settings: Settings,
     settings_error: &Option<String>,
     open_menu: Option<MenuKind>,
+    update: UpdateView<'_>,
     shortcut: ShortcutView<'_>,
     host: Host<S>,
 ) -> El {
@@ -793,9 +942,9 @@ pub(crate) fn root<S: 'static>(
     });
     let mut layer: Vec<El> = Vec::new();
     let base = if cx.window_size().0 >= TWO_PANE_WIDTH {
-        two_pane(&kit, &mut layer, theme, settings, settings_error, open_menu, &shortcut, host)
+        two_pane(&kit, &mut layer, theme, settings, settings_error, open_menu, update, &shortcut, host)
     } else {
-        centered(cx, &kit, &mut layer, theme, dark, settings, settings_error, open_menu, &shortcut, host)
+        centered(cx, &kit, &mut layer, theme, dark, settings, settings_error, open_menu, update, &shortcut, host)
     };
     // Kit menus mount above the page, as Hex's layer does.
     let mut root = el().w_full().h_full().child(base);
@@ -1150,5 +1299,62 @@ mod tests {
         let mut runtime = Runtime::new(Shell::default(), view, DIALOG_SIZE, Env::new(true, 2.0));
         runtime.update(|shell, tx| on_close(shell, tx));
         assert!(runtime.state.done, "on_close runs for every close route");
+    }
+
+    fn update_release() -> crate::update::Release {
+        crate::update::Release { version: "0.4.0".into(), date: "Dec 17, 2026".into(), notes: "## New\n- Faster".into() }
+    }
+
+    #[test]
+    fn the_sidebar_footer_has_a_version_and_check_button_that_checks_manually() {
+        let mut runtime = shell_runtime();
+        runtime.frame(0.0);
+        assert!(runtime.presented("version-label").is_some());
+        click(&mut runtime, "update-check");
+        runtime.frame(0.0);
+        assert_eq!(runtime.state.update_state, crate::update::UpdateState::Checking { manual: true });
+    }
+
+    #[test]
+    fn an_available_update_shows_an_update_action_in_the_sidebar_footer() {
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| shell.update_state = crate::update::UpdateState::Available(update_release()));
+        runtime.frame(0.0);
+        let action = rect(&runtime, "update-available");
+        let version = rect(&runtime, "version-label");
+        assert!(action[1] >= version[1] + version[3], "the action sits under the version");
+        click(&mut runtime, "update-available");
+        runtime.frame(0.0);
+        assert!(runtime.state.update_modal, "clicking Update opens the modal in the next task");
+    }
+
+    #[test]
+    fn the_sidebar_shows_manual_check_outcomes_and_errors() {
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| shell.update_state = crate::update::UpdateState::UpToDate);
+        runtime.frame(0.0);
+        assert!(runtime.presented("update-status").is_some(), "Up to date is shown");
+        runtime.update(|shell, _| {
+            shell.update_state = crate::update::UpdateState::Failed {
+                message: "Could not check for updates.".into(),
+                manual: true,
+                release: None,
+            }
+        });
+        runtime.frame(0.0);
+        assert!(runtime.presented("update-status").is_some(), "manual failure is shown");
+    }
+
+    #[test]
+    fn the_narrow_footer_keeps_update_controls_inside_the_card() {
+        let mut runtime = Runtime::new(Shell::default(), view, (500.0, 440.0), Env::new(true, 2.0));
+        runtime.update(|shell, _| shell.update_state = crate::update::UpdateState::Available(update_release()));
+        runtime.frame(0.0);
+        let [_, card_y, _, card_h] = rect(&runtime, "settings-dialog");
+        let [_, action_y, _, action_h] = rect(&runtime, "update-available");
+        assert!(action_y + action_h <= card_y + card_h, "the action stays inside the card");
+        click(&mut runtime, "update-available");
+        runtime.frame(0.0);
+        assert!(runtime.state.update_modal);
     }
 }
