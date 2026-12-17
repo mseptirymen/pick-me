@@ -625,8 +625,8 @@ fn copy_chip(panel: &Panel, kind: CopyKind, theme: tok::Theme) -> El {
         .role("button")
         .label(format!("{} {}", if copied { "Copied" } else { "Copy" }, kind.label()))
         .focusable(true)
-        .size(22.0, 22.0)
-        .radius(5.0)
+        .size(24.0, 24.0)
+        .radius(6.0)
         .center()
         .fill(fill)
         .border(1.0, border)
@@ -640,7 +640,7 @@ fn value_row(panel: &Panel, kind: CopyKind, value: String, theme: tok::Theme) ->
         .key(format!("row-{}", kind.key()))
         .h(34.0)
         .pl(10.0)
-        .pr(6.0)
+        .pr(5.0)
         .gap(8.0)
         .radius(8.0)
         .center_y()
@@ -868,7 +868,7 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
         .h(34.0)
         .w_full()
         .pl(10.0)
-        .pr(6.0)
+        .pr(5.0)
         .gap(8.0)
         .radius(8.0)
         .center_y()
@@ -1104,6 +1104,7 @@ mod tests {
             let [rx, ry, rw, rh] = rect(&runtime, row_key);
             assert_eq!(rh, 34.0, "{row_key}: the input row is taller");
             let [bx, by, bw, bh] = rect(&runtime, button_key);
+            assert_eq!((bw, bh), (24.0, 24.0), "{row_key}: the copy button is 24 points");
             let top = by - ry;
             let bottom = ry + rh - (by + bh);
             let right = rx + rw - (bx + bw);
