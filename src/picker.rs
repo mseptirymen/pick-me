@@ -19,7 +19,7 @@ use crate::Shell;
 use crate::settings::{Settings, ThemeMode};
 use crate::settings_dialog::{MenuKind, SegmentAction};
 
-pub const PANEL_SIZE: (f32, f32) = (320.0, 448.0);
+pub const PANEL_SIZE: (f32, f32) = (320.0, 418.0);
 const INNER_WIDTH: f32 = PANEL_SIZE.0 - 28.0;
 const SV_HEIGHT: f32 = 150.0;
 
@@ -962,6 +962,14 @@ mod tests {
     }
 
     #[test]
+    fn the_panel_height_matches_its_content_without_the_hint() {
+        let mut runtime = Runtime::new(state(), view, (1000.0, 700.0), Env::new(true, 2.0));
+        runtime.frame(0.0);
+        let [_, _, _, height] = rect(&runtime, "panel");
+        assert_eq!(height, 418.0, "the panel ends just after the pick button");
+    }
+
+    #[test]
     fn clicking_the_hue_bar_moves_the_hue() {
         let mut runtime = Runtime::new(state(), view, PANEL_SIZE, Env::new(true, 2.0));
         runtime.frame(0.0);
@@ -1292,7 +1300,7 @@ mod tests {
         let mut runtime = Runtime::new(panel, view, (1000.0, 700.0), Env::new(true, 1.0));
         runtime.frame(0.0);
 
-        // The card sits at (340, 64, 320, 448); its padding is a non-control part of the card.
+        // The card sits at (340, 64, 320, 418); its padding is a non-control part of the card.
         runtime.pointer_down(345.0, 69.0);
         runtime.pointer_up(345.0, 69.0);
         runtime.frame(0.0);
