@@ -3,6 +3,8 @@
 //! Network access shells out to curl and tar with fixed argument vectors (never a shell), and
 //! everything downloaded is validated before the installed binary is replaced.
 
+use std::path::{Path, PathBuf};
+
 pub const API_LATEST: &str = "https://api.github.com/repos/mseptirymen/pick-me/releases/latest";
 pub const BASE_URL: &str = "https://github.com/mseptirymen/pick-me";
 
@@ -397,10 +399,7 @@ fn parse_release_json(json: &str) -> Result<ReleasePayload, String> {
             parser.skip_ws();
             match parser.bytes.get(parser.pos) {
                 Some(b',') => parser.pos += 1,
-                Some(b'}') => {
-                    parser.pos += 1;
-                    break;
-                }
+                Some(b'}') => break,
                 _ => return Err("expected ',' or '}' in release response".into()),
             }
         }
@@ -410,6 +409,316 @@ fn parse_release_json(json: &str) -> Result<ReleasePayload, String> {
         published_at: published_at.ok_or("release has no published_at")?,
         notes: notes.unwrap_or_default(),
     })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArchiveKind {
+    File,
+    Directory,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchiveEntry {
+    pub name: String,
+    pub kind: ArchiveKind,
+}
+
+pub trait Tools {
+    fn fetch_text(&self, url: &str) -> Result<String, String>;
+    fn download(&self, url: &str, dest: &Path) -> Result<(), String>;
+    fn archive_entries(&self, archive: &Path) -> Result<Vec<ArchiveEntry>, String>;
+    fn extract(&self, archive: &Path, dest: &Path) -> Result<(), String>;
+}
+
+pub struct SystemTools;
+
+const CURL_ARGS: [&str; 9] = [
+    "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "10", "--max-time", "120",
+];
+
+fn run(program: &str, args: &[String]) -> Result<Vec<u8>, String> {
+    let output = std::process::Command::new(program)
+        .args(args)
+        .output()
+        .map_err(|e| format!("{program}: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("{program} failed ({}): {}", output.status, String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(output.stdout)
+}
+
+fn curl_text_args(url: &str) -> Vec<String> {
+    let mut args: Vec<String> = CURL_ARGS.iter().map(|s| (*s).to_owned()).collect();
+    args.push(url.to_owned());
+    args
+}
+
+fn curl_download_args(url: &str, dest: &Path) -> Vec<String> {
+    let mut args: Vec<String> = CURL_ARGS.iter().map(|s| (*s).to_owned()).collect();
+    args.extend([
+        "--max-filesize".into(),
+        "104857600".into(),
+        "-o".into(),
+        dest.to_string_lossy().into_owned(),
+        url.to_owned(),
+    ]);
+    args
+}
+
+fn tar_list_args(archive: &Path) -> Vec<String> {
+    vec!["tar".into(), "-tzf".into(), archive.to_string_lossy().into_owned()]
+}
+
+fn tar_verbose_args(archive: &Path) -> Vec<String> {
+    vec!["tar".into(), "-tvzf".into(), archive.to_string_lossy().into_owned()]
+}
+
+fn tar_extract_args(archive: &Path, dest: &Path) -> Vec<String> {
+    vec![
+        "tar".into(),
+        "--no-same-owner".into(),
+        "--no-same-permissions".into(),
+        "-xzf".into(),
+        archive.to_string_lossy().into_owned(),
+        "-C".into(),
+        dest.to_string_lossy().into_owned(),
+    ]
+}
+
+impl Tools for SystemTools {
+    fn fetch_text(&self, url: &str) -> Result<String, String> {
+        let bytes = run("curl", &curl_text_args(url))?;
+        String::from_utf8(bytes).map_err(|_| "release response is not UTF-8".into())
+    }
+
+    fn download(&self, url: &str, dest: &Path) -> Result<(), String> {
+        run("curl", &curl_download_args(url, dest))?;
+        Ok(())
+    }
+
+    fn archive_entries(&self, archive: &Path) -> Result<Vec<ArchiveEntry>, String> {
+        let names = run("tar", &tar_list_args(archive)[1..])?;
+        let verbose = run("tar", &tar_verbose_args(archive)[1..])?;
+        let names = String::from_utf8_lossy(&names);
+        let verbose = String::from_utf8_lossy(&verbose);
+        let names: Vec<&str> = names.lines().filter(|line| !line.is_empty()).collect();
+        let verbose: Vec<&str> = verbose.lines().filter(|line| !line.is_empty()).collect();
+        if names.len() != verbose.len() {
+            return Err("tar listed inconsistent archive entries".into());
+        }
+        let mut entries = Vec::with_capacity(names.len());
+        for (name, line) in names.into_iter().zip(verbose) {
+            let kind = match line.as_bytes().first().copied() {
+                Some(b'd') => ArchiveKind::Directory,
+                Some(b'-') => ArchiveKind::File,
+                _ => ArchiveKind::Other,
+            };
+            entries.push(ArchiveEntry { name: name.to_owned(), kind });
+        }
+        Ok(entries)
+    }
+
+    fn extract(&self, archive: &Path, dest: &Path) -> Result<(), String> {
+        run("tar", &tar_extract_args(archive, dest)[1..])?;
+        Ok(())
+    }
+}
+
+fn tarball_url(version: &str, target: &str, stem: &str) -> Result<String, String> {
+    if !valid_version(version) {
+        return Err("release version is not valid".into());
+    }
+    let _ = asset_stem(version, target)?;
+    Ok(format!("{BASE_URL}/releases/download/v{version}/{stem}.tar.gz"))
+}
+
+fn sums_url(version: &str) -> String {
+    format!("{BASE_URL}/releases/download/v{version}/SHA256SUMS")
+}
+
+pub fn check_latest(tools: &dyn Tools) -> Result<Option<Release>, String> {
+    let json = tools.fetch_text(API_LATEST).map_err(|err| {
+        eprintln!("pick-me: update check failed: {err}");
+        "Could not check for updates.".to_owned()
+    })?;
+    let payload = parse_release_json(&json).map_err(|err| {
+        eprintln!("pick-me: update response invalid: {err}");
+        "Could not read the latest release.".to_owned()
+    })?;
+    let version = release_version(&payload.tag).map_err(|err| {
+        eprintln!("pick-me: update tag invalid: {err}");
+        "The latest release has an unsupported version tag.".to_owned()
+    })?;
+    if !is_newer(&version, env!("CARGO_PKG_VERSION")) {
+        return Ok(None);
+    }
+    Ok(Some(Release {
+        version,
+        date: format_release_date(&payload.published_at),
+        notes: payload.notes,
+    }))
+}
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(parent: &Path) -> Result<Self, String> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = parent.join(format!("pick-me-update-{}-{nanos}", std::process::id()));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&path).map_err(|e| format!("Could not create a temporary directory: {e}"))?;
+        Ok(Self(path))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn validate_archive_entries(entries: &[ArchiveEntry], stem: &str) -> Result<(), String> {
+    let dir = format!("{stem}/");
+    let binary = format!("{stem}/pick-me");
+    let license = format!("{stem}/LICENSE");
+    let mut seen = std::collections::HashSet::new();
+    let mut has_binary = false;
+    for entry in entries {
+        if !matches!(entry.kind, ArchiveKind::File | ArchiveKind::Directory) {
+            return Err("The update archive contains an unexpected entry.".into());
+        }
+        let expected_kind = if entry.name == dir {
+            ArchiveKind::Directory
+        } else if entry.name == binary || entry.name == license {
+            ArchiveKind::File
+        } else {
+            return Err("The update archive contains unexpected files.".into());
+        };
+        if entry.kind != expected_kind {
+            return Err("The update archive has an unexpected member type.".into());
+        }
+        if !seen.insert(entry.name.clone()) {
+            return Err("The update archive lists a member twice.".into());
+        }
+        if entry.name == binary {
+            has_binary = true;
+        }
+    }
+    if !has_binary {
+        return Err("The update archive does not contain pick-me.".into());
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallPhase {
+    Downloading,
+    Installing,
+}
+
+pub fn install(release: &Release, tools: &dyn Tools, exe: &Path, data_home: &Path) -> Result<(), String> {
+    install_with(release, tools, exe, data_home, &std::env::temp_dir(), &mut |_| {})
+}
+
+pub fn install_with(
+    release: &Release,
+    tools: &dyn Tools,
+    exe: &Path,
+    data_home: &Path,
+    temp_root: &Path,
+    on_phase: &mut dyn FnMut(InstallPhase),
+) -> Result<(), String> {
+    let target = host_target()?;
+    let stem = asset_stem(&release.version, target)?;
+    let archive_url = tarball_url(&release.version, target, &stem)?;
+    let sums_url = sums_url(&release.version);
+    let temp = TempDir::new(temp_root)?;
+
+    on_phase(InstallPhase::Downloading);
+    let archive_path = temp.path().join(format!("{stem}.tar.gz"));
+    let sums_path = temp.path().join("SHA256SUMS");
+    tools
+        .download(&archive_url, &archive_path)
+        .map_err(|err| {
+            eprintln!("pick-me: update download failed: {err}");
+            "Could not download the update.".to_owned()
+        })?;
+    tools.download(&sums_url, &sums_path).map_err(|err| {
+        eprintln!("pick-me: checksum download failed: {err}");
+        "Could not download the update checksums.".to_owned()
+    })?;
+
+    let archive = std::fs::read(&archive_path).map_err(|e| format!("Could not read the downloaded update: {e}"))?;
+    let sums = std::fs::read_to_string(&sums_path).map_err(|e| format!("Could not read the downloaded checksums: {e}"))?;
+    let expected = parse_sha256sums(&sums, &format!("{stem}.tar.gz"))?;
+    if sha256(&archive) != expected {
+        return Err("The update download failed its checksum check.".into());
+    }
+
+    on_phase(InstallPhase::Installing);
+    let entries = tools.archive_entries(&archive_path).map_err(|err| {
+        eprintln!("pick-me: archive listing failed: {err}");
+        "Could not inspect the update archive.".to_owned()
+    })?;
+    validate_archive_entries(&entries, &stem)?;
+    tools.extract(&archive_path, temp.path()).map_err(|err| {
+        eprintln!("pick-me: archive extract failed: {err}");
+        "Could not unpack the update archive.".to_owned()
+    })?;
+    let extracted = temp.path().join(&stem).join("pick-me");
+    let metadata = std::fs::symlink_metadata(&extracted)
+        .map_err(|_| "The update archive does not contain pick-me.".to_owned())?;
+    if !metadata.file_type().is_file() {
+        return Err("The update archive's pick-me is not a regular file.".into());
+    }
+    let canonical_temp = std::fs::canonicalize(temp.path())
+        .map_err(|e| format!("Could not resolve the temporary directory: {e}"))?;
+    let canonical_binary = std::fs::canonicalize(&extracted)
+        .map_err(|e| format!("Could not resolve the unpacked binary: {e}"))?;
+    if !canonical_binary.starts_with(&canonical_temp) {
+        return Err("The update archive escapes its temporary directory.".into());
+    }
+
+    crate::desktop::install(exe, data_home)
+        .map_err(|e| format!("Could not refresh the desktop entry: {e}"))?;
+
+    let parent = exe.parent().ok_or_else(|| "Could not find the install directory.".to_owned())?;
+    let staging = parent.join(format!(".pick-me.new.{}", std::process::id()));
+    let result = (|| -> Result<(), String> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o755);
+        }
+        let mut out = options
+            .open(&staging)
+            .map_err(|e| format!("Could not write the new binary in {}: {e}", parent.display()))?;
+        let mut input = std::fs::File::open(&extracted).map_err(|e| format!("Could not open the unpacked binary: {e}"))?;
+        std::io::copy(&mut input, &mut out).map_err(|e| format!("Could not write the new binary: {e}"))?;
+        let _ = out.sync_all();
+        drop(out);
+        std::fs::rename(&staging, exe).map_err(|e| format!("Could not replace {}: {e}", exe.display()))
+    })();
+    if let Err(err) = result {
+        let _ = std::fs::remove_file(&staging);
+        return Err(err);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -509,6 +818,227 @@ mod tests {
         let tricky = r#"{"name":"\"tag_name\":\"v9.9.9\"","tag_name":"v0.4.0","published_at":"2026-01-01T00:00:00Z","body":""}"#;
         assert_eq!(parse_release_json(tricky).unwrap().tag, "v0.4.0");
         assert!(parse_release_json(r#"{"tag_name":"v0.4.0"}"#).is_err());
+    }
+
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::path::Path;
+
+    struct FakeTools {
+        text: HashMap<String, String>,
+        files: HashMap<String, Vec<u8>>,
+        entries: Vec<ArchiveEntry>,
+        binary: Vec<u8>,
+        downloaded: RefCell<Vec<String>>,
+    }
+
+    impl FakeTools {
+        fn new() -> Self {
+            Self { text: HashMap::new(), files: HashMap::new(), entries: Vec::new(), binary: Vec::new(), downloaded: RefCell::new(Vec::new()) }
+        }
+        fn with_text(mut self, url: &str, text: &str) -> Self {
+            self.text.insert(url.to_owned(), text.to_owned());
+            self
+        }
+        fn with_file(mut self, url: &str, bytes: Vec<u8>) -> Self {
+            self.files.insert(url.to_owned(), bytes);
+            self
+        }
+        fn with_archive(mut self, entries: Vec<ArchiveEntry>, binary: &[u8]) -> Self {
+            self.entries = entries;
+            self.binary = binary.to_vec();
+            self
+        }
+    }
+
+    impl Tools for FakeTools {
+        fn fetch_text(&self, url: &str) -> Result<String, String> {
+            self.text.get(url).cloned().ok_or_else(|| format!("no fake text for {url}"))
+        }
+        fn download(&self, url: &str, dest: &Path) -> Result<(), String> {
+            self.downloaded.borrow_mut().push(url.to_owned());
+            let bytes = self.files.get(url).ok_or_else(|| format!("no fake file for {url}"))?;
+            std::fs::write(dest, bytes).map_err(|e| e.to_string())
+        }
+        fn archive_entries(&self, _archive: &Path) -> Result<Vec<ArchiveEntry>, String> {
+            Ok(self.entries.iter().map(|e| ArchiveEntry { name: e.name.clone(), kind: e.kind.clone() }).collect())
+        }
+        fn extract(&self, _archive: &Path, dest: &Path) -> Result<(), String> {
+            for entry in &self.entries {
+                let path = dest.join(entry.name.trim_end_matches('/'));
+                match entry.kind {
+                    ArchiveKind::Directory => std::fs::create_dir_all(&path).map_err(|e| e.to_string())?,
+                    ArchiveKind::File if entry.name.ends_with("/pick-me") => {
+                        if let Some(parent) = path.parent() {
+                            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                        }
+                        std::fs::write(&path, &self.binary).map_err(|e| e.to_string())?;
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        std::env::temp_dir().join(format!("pick-me-update-{tag}-{}-{nanos}", std::process::id()))
+    }
+
+    #[test]
+    fn check_latest_offers_only_a_newer_release() {
+        let json = "{\"tag_name\":\"v999.0.0\",\"published_at\":\"2026-12-17T10:00:00Z\",\"body\":\"## New\\n- Faster\"}";
+        let tools = FakeTools::new().with_text(API_LATEST, json);
+        let release = check_latest(&tools).unwrap().expect("newer release");
+        assert_eq!(release.version, "999.0.0");
+        assert_eq!(release.date, "Dec 17, 2026");
+        assert_eq!(release.notes, "## New\n- Faster");
+
+        let old = FakeTools::new().with_text(API_LATEST, r#"{"tag_name":"v0.0.1","published_at":"2026-01-01T00:00:00Z","body":""}"#);
+        assert_eq!(check_latest(&old), Ok(None));
+        let bad = FakeTools::new().with_text(API_LATEST, r#"{"tag_name":"v../../x","published_at":"2026-01-01T00:00:00Z","body":""}"#);
+        assert!(check_latest(&bad).is_err());
+    }
+
+    #[test]
+    fn install_replaces_the_binary_after_verify_and_cleans_up() {
+        let dir = temp_dir("install-ok");
+        let bin_dir = dir.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let temp_root = dir.join("tmp");
+        std::fs::create_dir_all(&temp_root).unwrap();
+        let exe = bin_dir.join("pick-me");
+        std::fs::write(&exe, b"old-binary").unwrap();
+        let data_home = dir.join("data");
+        let release = Release { version: "0.4.0".into(), date: "Dec 17, 2026".into(), notes: "notes".into() };
+        let target = host_target().unwrap();
+        let stem = asset_stem("0.4.0", target).unwrap();
+        let tarball = b"fake-tarball".to_vec();
+        let sums = format!(
+            "{}  {stem}.tar.gz\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  other.tar.gz\n",
+            hex(&sha256(&tarball))
+        );
+        let tools = FakeTools::new()
+            .with_file(&tarball_url(&release.version, target, &stem).unwrap(), tarball)
+            .with_file(&sums_url(&release.version), sums.into_bytes())
+            .with_archive(vec![
+                ArchiveEntry { name: format!("{stem}/"), kind: ArchiveKind::Directory },
+                ArchiveEntry { name: format!("{stem}/pick-me"), kind: ArchiveKind::File },
+                ArchiveEntry { name: format!("{stem}/LICENSE"), kind: ArchiveKind::File },
+            ], b"new-binary");
+        let mut phases = Vec::new();
+        install_with(&release, &tools, &exe, &data_home, &temp_root, &mut |p| phases.push(p)).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new-binary");
+        assert!(crate::desktop::entry_path(&data_home).exists());
+        assert_eq!(phases, vec![InstallPhase::Downloading, InstallPhase::Installing]);
+        let leftovers: Vec<_> = std::fs::read_dir(&bin_dir).unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name != "pick-me")
+            .collect();
+        assert!(leftovers.is_empty(), "no staging leftovers: {leftovers:?}");
+        let temp_leftovers: Vec<_> = std::fs::read_dir(&temp_root).unwrap().collect();
+        assert!(temp_leftovers.is_empty(), "the temp dir is cleaned up");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn install_fixture(dir: &Path, release: &Release, wrong_sum: bool, entries: Vec<ArchiveEntry>) -> (FakeTools, std::path::PathBuf, std::path::PathBuf) {
+        let bin_dir = dir.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let temp_root = dir.join("tmp");
+        std::fs::create_dir_all(&temp_root).unwrap();
+        let exe = bin_dir.join("pick-me");
+        std::fs::write(&exe, b"old-binary").unwrap();
+        let data_home = dir.join("data");
+        let target = host_target().unwrap();
+        let stem = asset_stem(&release.version, target).unwrap();
+        let tarball = b"fake-tarball".to_vec();
+        let digest = if wrong_sum { "00".repeat(32) } else { hex(&sha256(&tarball)) };
+        let sums = format!("{digest}  {stem}.tar.gz\n");
+        let tools = FakeTools::new()
+            .with_file(&tarball_url(&release.version, target, &stem).unwrap(), tarball)
+            .with_file(&sums_url(&release.version), sums.into_bytes())
+            .with_archive(entries, b"new-binary");
+        (tools, exe, data_home)
+    }
+
+    #[test]
+    fn a_bad_checksum_leaves_the_binary_untouched() {
+        let dir = temp_dir("bad-sum");
+        let temp_root = dir.join("tmp");
+        let release = Release { version: "0.4.0".into(), date: "Dec 17, 2026".into(), notes: String::new() };
+        let stem = asset_stem("0.4.0", host_target().unwrap()).unwrap();
+        let entries = vec![
+            ArchiveEntry { name: format!("{stem}/"), kind: ArchiveKind::Directory },
+            ArchiveEntry { name: format!("{stem}/pick-me"), kind: ArchiveKind::File },
+        ];
+        let (tools, exe, data_home) = install_fixture(&dir, &release, true, entries);
+        let err = install_with(&release, &tools, &exe, &data_home, &temp_root, &mut |_| {}).unwrap_err();
+        assert!(err.contains("checksum"), "{err}");
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old-binary");
+        assert!(!crate::desktop::entry_path(&data_home).exists());
+        assert_eq!(std::fs::read_dir(&temp_root).unwrap().count(), 0, "temp cleaned up");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unexpected_or_link_archive_member_is_rejected() {
+        let dir = temp_dir("bad-archive");
+        let temp_root = dir.join("tmp");
+        let release = Release { version: "0.4.0".into(), date: "Dec 17, 2026".into(), notes: String::new() };
+        let stem = asset_stem("0.4.0", host_target().unwrap()).unwrap();
+        for entries in [
+            vec![
+                ArchiveEntry { name: format!("{stem}/"), kind: ArchiveKind::Directory },
+                ArchiveEntry { name: format!("{stem}/pick-me"), kind: ArchiveKind::File },
+                ArchiveEntry { name: format!("{stem}/../../escape"), kind: ArchiveKind::File },
+            ],
+            vec![
+                ArchiveEntry { name: format!("{stem}/"), kind: ArchiveKind::Directory },
+                ArchiveEntry { name: format!("{stem}/pick-me"), kind: ArchiveKind::Other },
+            ],
+        ] {
+            let (tools, exe, data_home) = install_fixture(&dir, &release, false, entries);
+            let err = install_with(&release, &tools, &exe, &data_home, &temp_root, &mut |_| {}).unwrap_err();
+            assert!(err.contains("archive") || err.contains("unexpected"), "{err}");
+            assert_eq!(std::fs::read(&exe).unwrap(), b"old-binary");
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_desktop_entry_failure_aborts_before_replacing_the_binary() {
+        let dir = temp_dir("desktop-fail");
+        let temp_root = dir.join("tmp");
+        let release = Release { version: "0.4.0".into(), date: "Dec 17, 2026".into(), notes: String::new() };
+        let stem = asset_stem("0.4.0", host_target().unwrap()).unwrap();
+        let entries = vec![
+            ArchiveEntry { name: format!("{stem}/"), kind: ArchiveKind::Directory },
+            ArchiveEntry { name: format!("{stem}/pick-me"), kind: ArchiveKind::File },
+        ];
+        let (tools, exe, _data_home) = install_fixture(&dir, &release, false, entries);
+        let bad_home = dir.join("blocker");
+        std::fs::write(&bad_home, "not a directory").unwrap();
+        let err = install_with(&release, &tools, &exe, &bad_home, &temp_root, &mut |_| {}).unwrap_err();
+        assert!(err.contains("desktop entry"), "{err}");
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old-binary");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tool_arguments_pin_https_and_never_use_a_shell() {
+        let args = curl_download_args("https://github.com/x/y", Path::new("/tmp/out"));
+        assert!(args.windows(2).any(|w| w == ["--proto", "=https"]));
+        assert!(args.windows(2).any(|w| w == ["--proto-redir", "=https"]));
+        assert!(args.iter().any(|a| a == "-o"));
+        assert!(!args.iter().any(|a| a == "sh" || a == "-c"));
+        let list = tar_list_args(Path::new("/tmp/a.tar.gz"));
+        assert_eq!(list.first().map(String::as_str), Some("tar"));
+        let extract = tar_extract_args(Path::new("/tmp/a.tar.gz"), Path::new("/tmp/dir"));
+        assert!(extract.iter().any(|a| a == "--no-same-owner"));
+        assert!(extract.iter().any(|a| a == "--no-same-permissions"));
     }
 
     fn hex(bytes: &[u8]) -> String {
