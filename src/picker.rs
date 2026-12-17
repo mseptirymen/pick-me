@@ -887,7 +887,8 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
         .label("Pick a color from the screen")
         .h(36.0)
         .w_full()
-        .px(10.0)
+        .pl(10.0)
+        .pr(8.0)
         .gap(8.0)
         .center_y()
         .radius(9.0)
@@ -1022,6 +1023,13 @@ mod tests {
         runtime.frame(0.0);
         assert_eq!(chord(&runtime), Some(label("ctrl+alt+c")), "the default chord is shown");
         assert!(runtime.presented("pick-chord").is_some(), "the keycaps are drawn");
+        let [px, py, pw, ph] = rect(&runtime, "pick-screen");
+        let [cx, cy, cw, ch] = rect(&runtime, "pick-chord");
+        let top = cy - py;
+        let bottom = py + ph - (cy + ch);
+        let right = px + pw - (cx + cw);
+        assert_eq!(top, bottom, "the keycaps are vertically centred");
+        assert_eq!(right, top, "the keycaps right inset matches their top and bottom insets");
 
         runtime.update(|panel, _| {
             panel.settings.shortcut = Some("ctrl+alt+k".parse().unwrap());
