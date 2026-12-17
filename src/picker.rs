@@ -22,7 +22,6 @@ use crate::settings_dialog::{MenuKind, SegmentAction};
 pub const PANEL_SIZE: (f32, f32) = (320.0, 448.0);
 const INNER_WIDTH: f32 = PANEL_SIZE.0 - 28.0;
 const SV_HEIGHT: f32 = 150.0;
-const SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌃⌥C" } else { "Ctrl+Alt+C" };
 
 fn default_color() -> Rgb {
     Rgb::new(79, 141, 247)
@@ -869,22 +868,19 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
         .child(icon(&EYEDROPPER_ICON, 15.0).color(theme.text))
         .child(text("Pick from screen").font(type_::BODY).color(theme.text));
 
-    let hint = match &panel.notice {
-        Some(notice) => text(notice.clone()).font(type_::LABEL).color(danger()).truncate(),
-        None => text(format!("{SHORTCUT_LABEL} opens"))
-            .font(type_::LABEL)
-            .color(theme.text_secondary.alpha(0.8)),
-    };
-
-    let picker_body = col()
+    let mut picker_body = col()
         .gap(12.0)
         .child(sv)
         .child(hue)
         .child(hex_row)
         .child(rgb_row)
         .child(hsl_row)
-        .child(pick)
-        .child(hint);
+        .child(pick);
+    if let Some(notice) = &panel.notice {
+        picker_body = picker_body.child(
+            text(notice.clone()).font(type_::LABEL).color(danger()).truncate(),
+        );
+    }
 
     let card = col()
         .key("panel")
@@ -950,6 +946,19 @@ mod tests {
         panel.attach_eyedropper(eyedropper_overlay);
         let runtime = Runtime::new(panel, view, PANEL_SIZE, Env::new(true, 2.0));
         (app, runtime)
+    }
+
+    #[test]
+    fn the_panel_does_not_show_a_shortcut_hint() {
+        let mut runtime = Runtime::new(state(), view, PANEL_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        assert!(
+            runtime
+                .elements()
+                .into_iter()
+                .all(|element| !element.text.as_deref().is_some_and(|text| text.ends_with(" opens"))),
+            "the panel no longer prints the shortcut hint"
+        );
     }
 
     #[test]
