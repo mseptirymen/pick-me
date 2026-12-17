@@ -57,14 +57,27 @@ attaches `install.sh`, and creates the GitHub release with generated notes.
 
 ## 5. Write real notes
 
-The release exists with generated notes, which are just a commit list.
+The release exists with generated notes, which are just a commit list. Replace them with a
+changelog split into **New**, **Changes**, and **Fixes** in that order; omit a section only when
+it has no entries.
 
 ```sh
-gh release edit v0.1.2 --notes "…"
+gh release edit v0.1.2 --notes "$(cat <<'EOF'
+## New
+- ...
+
+## Changes
+- ...
+
+## Fixes
+- ...
+EOF
+)"
 ```
 
 Say what changed, and say loudly if an install has to be redone (re-run the installer) or if
-anything about the app id, socket, or desktop entry moved.
+anything about the app id, socket, or desktop entry moved. Preview the changelog in the pull
+request body before the release is cut.
 
 ## 6. Verify the install
 
