@@ -20,7 +20,7 @@ use crate::Shell;
 use crate::settings::{Settings, ThemeMode};
 use crate::settings_dialog::{MenuKind, SegmentAction};
 
-pub const PANEL_SIZE: (f32, f32) = (320.0, 427.0);
+pub const PANEL_SIZE: (f32, f32) = (320.0, 439.0);
 const INNER_WIDTH: f32 = PANEL_SIZE.0 - 28.0;
 const SV_HEIGHT: f32 = 150.0;
 
@@ -638,9 +638,9 @@ fn copy_chip(panel: &Panel, kind: CopyKind, theme: tok::Theme) -> El {
 fn value_row(panel: &Panel, kind: CopyKind, value: String, theme: tok::Theme) -> El {
     row()
         .key(format!("row-{}", kind.key()))
-        .h(30.0)
+        .h(34.0)
         .pl(10.0)
-        .pr(4.0)
+        .pr(6.0)
         .gap(8.0)
         .radius(8.0)
         .center_y()
@@ -865,10 +865,10 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
         .on_submit(|panel: &mut Panel, _| panel.on_hex_submit());
     let hex_row = row()
         .key("row-hex")
-        .h(30.0)
+        .h(34.0)
         .w_full()
         .pl(10.0)
-        .pr(4.0)
+        .pr(6.0)
         .gap(8.0)
         .radius(8.0)
         .center_y()
@@ -1049,7 +1049,7 @@ mod tests {
         let mut runtime = Runtime::new(state(), view, (1000.0, 700.0), Env::new(true, 2.0));
         runtime.frame(0.0);
         let [_, _, _, height] = rect(&runtime, "panel");
-        assert_eq!(height, 427.0, "the panel ends just after the pick button");
+        assert_eq!(height, 439.0, "the panel ends just after the pick button");
     }
 
     #[test]
@@ -1102,6 +1102,7 @@ mod tests {
             [("row-hex", "copy-hex"), ("row-rgb", "copy-rgb"), ("row-hsl", "copy-hsl")]
         {
             let [rx, ry, rw, rh] = rect(&runtime, row_key);
+            assert_eq!(rh, 34.0, "{row_key}: the input row is taller");
             let [bx, by, bw, bh] = rect(&runtime, button_key);
             let top = by - ry;
             let bottom = ry + rh - (by + bh);
@@ -1442,7 +1443,7 @@ mod tests {
         let mut runtime = Runtime::new(panel, view, (1000.0, 700.0), Env::new(true, 1.0));
         runtime.frame(0.0);
 
-        // The card sits at (340, 64, 320, 427); its padding is a non-control part of the card.
+        // The card sits at (340, 64, 320, 439); its padding is a non-control part of the card.
         runtime.pointer_down(345.0, 69.0);
         runtime.pointer_up(345.0, 69.0);
         runtime.frame(0.0);
