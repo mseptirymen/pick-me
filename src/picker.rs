@@ -595,6 +595,13 @@ fn danger() -> Color {
     rune::oklch(0.68, 0.2, 25.0)
 }
 
+/// A chord's keycaps joined the way the shortcut is written in hints and settings messages.
+fn chord_label(chord: &rune::Shortcut) -> String {
+    chord
+        .keycaps()
+        .join(if cfg!(target_os = "macos") { "" } else { "+" })
+}
+
 fn copy_chip(panel: &Panel, kind: CopyKind, theme: tok::Theme) -> El {
     let copied = panel.copied == Some(kind);
     let (fill, ink, border) = if copied {
@@ -852,14 +859,15 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
     let rgb_row = value_row(panel, CopyKind::Rgb, rgb.rgb_text(), theme);
     let hsl_row = value_row(panel, CopyKind::Hsl, rgb.hsl_text(), theme);
 
-    let pick = row()
+    let mut pick = row()
         .key("pick-screen")
         .role("button")
         .label("Pick a color from the screen")
         .h(36.0)
         .w_full()
-        .center()
+        .px(10.0)
         .gap(8.0)
+        .center_y()
         .radius(9.0)
         .border(1.0, theme.card_border)
         .fill(theme.bg)
@@ -867,6 +875,16 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
         .on_press_tx(|panel: &mut Panel, tx| panel.start_eyedropper(tx))
         .child(icon(&EYEDROPPER_ICON, 15.0).color(theme.text))
         .child(text("Pick from screen").font(type_::BODY).color(theme.text));
+    if let Some(chord) = &panel.settings.shortcut {
+        pick = pick
+            .child(spacer())
+            .child(
+                text(chord_label(chord))
+                    .key("pick-chord")
+                    .font(type_::LABEL)
+                    .color(theme.text_secondary),
+            );
+    }
 
     let mut picker_body = col()
         .gap(12.0)
@@ -959,6 +977,36 @@ mod tests {
                 .all(|element| !element.text.as_deref().is_some_and(|text| text.ends_with(" opens"))),
             "the panel no longer prints the shortcut hint"
         );
+    }
+
+    #[test]
+    fn the_pick_button_shows_the_chosen_shortcut() {
+        let label = |chord: &str| {
+            let caps = chord.parse::<rune::Shortcut>().unwrap().keycaps();
+            if cfg!(target_os = "macos") { caps.join("") } else { caps.join("+") }
+        };
+        let chord = |runtime: &Runtime<Panel>| {
+            runtime
+                .elements()
+                .into_iter()
+                .find(|element| {
+                    !element.exiting && element.key.as_deref() == Some("pick-chord")
+                })
+                .and_then(|element| element.text)
+        };
+        let mut runtime = Runtime::new(state(), view, PANEL_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        assert_eq!(chord(&runtime), Some(label("ctrl+alt+c")), "the default chord is shown");
+
+        runtime.update(|panel, _| {
+            panel.settings.shortcut = Some("ctrl+alt+k".parse().unwrap());
+        });
+        runtime.frame(0.0);
+        assert_eq!(chord(&runtime), Some(label("ctrl+alt+k")), "it follows the chosen chord");
+
+        runtime.update(|panel, _| panel.settings.shortcut = None);
+        runtime.frame(0.0);
+        assert_eq!(chord(&runtime), None, "no chord is shown when cleared");
     }
 
     #[test]
