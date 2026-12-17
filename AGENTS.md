@@ -76,9 +76,9 @@ the tag itself and uploads tarballs, `SHA256SUMS` and `install.sh` to the releas
 
 Settings live in `$XDG_CONFIG_HOME/pick-me/settings.txt` (`theme`, `default_copy`,
 `launch_on_startup`, `shortcut`, `panel_shortcut` as `key=value` lines; tolerant reader in
-`src/settings.rs`). The gear button (top right of the panel) hides the picker and opens the
-settings window: the Shell's primary window, shown on demand over the undimmed desktop like Hex's
-(`src/settings_dialog.rs`). At 560pt wide and up it is two-pane — a sidebar (General and
+`src/settings.rs`). The gear button (top right of the panel) or the tray menu's **Settings** item
+(above **Quit**) opens the settings window, hiding the picker first: the Shell's primary window,
+shown on demand over the undimmed desktop like Hex's (`src/settings_dialog.rs`). At 560pt wide and up it is two-pane — a sidebar (General and
 Shortcuts pages; the version sits at its bottom) beside the settings group — and narrower windows
 fall back to the single card. Appearance
 and default copy format are dropdowns: rune-kit `Select`s (inline in the wide layout, field in the

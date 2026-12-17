@@ -443,6 +443,7 @@ fn run(command: Option<&'static str>) {
                     let kind = panel.settings.default_copy;
                     panel.copy(kind, tx);
                 }),
+                "settings" => tray_panel.update(|panel, _| panel.open_settings()),
                 "quit" => tray_app.quit(),
                 _ => {}
             },
@@ -488,6 +489,7 @@ fn tray_menu() -> Vec<TrayItem> {
         TrayItem::Separator,
         TrayItem::action("copy", "Copy Current Color"),
         TrayItem::Separator,
+        TrayItem::action("settings", "Settings"),
         TrayItem::action("quit", "Quit"),
     ]
 }
@@ -524,6 +526,34 @@ fn tray_icon() -> TrayIcon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tray_menu_puts_settings_directly_above_quit() {
+        let menu = tray_menu();
+        let action_ids: Vec<Option<&str>> = menu
+            .iter()
+            .map(|item| match item {
+                TrayItem::Action { id, .. } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let settings = action_ids
+            .iter()
+            .position(|id| *id == Some("settings"))
+            .expect("the tray menu has a settings item");
+        let quit = action_ids
+            .iter()
+            .position(|id| *id == Some("quit"))
+            .expect("the tray menu has a quit item");
+        assert_eq!(settings + 1, quit, "settings sits directly above quit");
+        match &menu[settings] {
+            TrayItem::Action { label, enabled, .. } => {
+                assert_eq!(label, "Settings");
+                assert!(*enabled);
+            }
+            other => panic!("expected an enabled action, got {other:?}"),
+        }
+    }
 
     #[test]
     fn the_version_line_names_the_app_and_its_version() {
