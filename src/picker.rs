@@ -288,10 +288,14 @@ impl Panel {
         }
     }
 
-    /// The panel shortcut: open the panel directly, cancelling a pick instead of starting
-    /// the eyedropper.
+    /// The panel shortcut: open the panel directly or close it when it is already showing.
+    /// It never starts the eyedropper.
     pub fn open(&mut self, tx: &mut Tx) {
-        self.show(tx);
+        if self.visible {
+            self.hide();
+        } else {
+            self.show(tx);
+        }
     }
 
     /// Return from the eyedropper with its result (or `None` on cancel). A real pick copies
@@ -1045,6 +1049,19 @@ mod tests {
         runtime.frame(0.0);
         assert!(!runtime.state.picking, "the pick in progress is cancelled");
         assert!(runtime.state.visible, "the panel opens");
+    }
+
+    #[test]
+    fn the_panel_shortcut_toggles_the_visible_panel_closed() {
+        let (_app, mut runtime) = runtime_with_overlays(state());
+        runtime.frame(0.0);
+        runtime.update(|panel, tx| panel.open(tx));
+        runtime.frame(0.0);
+        assert!(runtime.state.visible, "the first press opens the panel");
+
+        runtime.update(|panel, tx| panel.open(tx));
+        runtime.frame(0.0);
+        assert!(!runtime.state.visible, "pressing the chord again closes the panel");
     }
 
     #[test]

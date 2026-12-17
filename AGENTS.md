@@ -60,10 +60,10 @@ the chord, so document it rather than promising a physical key.
 
 The pick shortcut starts the screen eyedropper, not the panel: a click copies the picked HEX and
 opens the panel with that color, a second press cancels a pick in progress. The panel shortcut
-opens the panel directly and never starts the eyedropper (it cancels a pick in progress). While
-either recorder listens on the Shortcuts page, both global bindings are released so the chord
-reaches the recorder. `--toggle` shares the pick path; `--open` is the way to open the panel
-directly (as the tray icon does).
+opens the panel directly (cancelling a pick in progress) and a second press closes it; it never
+starts the eyedropper. While either recorder listens on the Shortcuts page, both global bindings
+are released so the chord reaches the recorder. `--toggle` shares the pick path; `--open` opens
+the panel directly (as the tray icon does).
 
 ## Releases
 
