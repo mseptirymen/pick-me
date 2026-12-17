@@ -851,8 +851,10 @@ fn update_modal<S: 'static>(kit: &Kit, theme: tok::Theme, update: &UpdateView<'_
         )
         .child(el().h(1.0).w_full().fill(theme.separator))
         .child(
-            col()
-                .gap(2.0)
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
                 .child(
                     text(format!("Pick Me {}", release.version))
                         .key("update-version")
