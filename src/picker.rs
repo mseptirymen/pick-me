@@ -41,6 +41,18 @@ static GEAR_ICON: Icon = Icon {
     body: r#"<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
 
+static COPY_ICON: Icon = Icon {
+    name: "panel-copy",
+    view: 24.0,
+    body: r#"<rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
+};
+
+static CHECK_ICON: Icon = Icon {
+    name: "panel-check",
+    view: 24.0,
+    body: r#"<path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CopyKind {
     Hex,
@@ -603,20 +615,24 @@ fn copy_chip(panel: &Panel, kind: CopyKind, theme: tok::Theme) -> El {
     } else {
         (Color::TRANSPARENT, theme.text_secondary, theme.card_border)
     };
+    let (glyph, glyph_key) = if copied {
+        (&CHECK_ICON, format!("check-{}-icon", kind.key()))
+    } else {
+        (&COPY_ICON, format!("copy-{}-icon", kind.key()))
+    };
     row()
         .key(format!("copy-{}", kind.key()))
         .role("button")
-        .label(format!("Copy {}", kind.label()))
+        .label(format!("{} {}", if copied { "Copied" } else { "Copy" }, kind.label()))
         .focusable(true)
-        .h(22.0)
-        .px(7.0)
+        .size(22.0, 22.0)
         .radius(5.0)
-        .center_y()
+        .center()
         .fill(fill)
         .border(1.0, border)
         .hover(theme.hover)
         .on_press_tx(move |panel: &mut Panel, tx| panel.copy(kind, tx))
-        .child(text(if copied { "Copied" } else { "Copy" }).font(type_::LABEL).color(ink))
+        .child(icon(glyph, 14.0).key(glyph_key).color(ink))
 }
 
 fn value_row(panel: &Panel, kind: CopyKind, value: String, theme: tok::Theme) -> El {
@@ -1031,6 +1047,46 @@ mod tests {
         runtime.frame(0.0);
         let [_, _, _, height] = rect(&runtime, "panel");
         assert_eq!(height, 431.0, "the panel ends just after the pick button");
+    }
+
+    #[test]
+    fn the_copy_buttons_are_icons_and_show_a_check_when_copied() {
+        let shown = |runtime: &Runtime<Panel>, key: &str| {
+            runtime
+                .elements()
+                .into_iter()
+                .any(|element| !element.exiting && element.key.as_deref() == Some(key))
+        };
+        let mut runtime = Runtime::new(state(), view, PANEL_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        assert!(shown(&runtime, "copy-hex-icon"), "the copy glyph is drawn");
+        assert!(!shown(&runtime, "check-hex-icon"), "no check before copying");
+        assert!(
+            runtime.elements().into_iter().all(|element| {
+                element.exiting
+                    || !matches!(element.text.as_deref(), Some("Copy" | "Copied"))
+            }),
+            "the copy buttons no longer use text labels"
+        );
+
+        runtime.update(|panel, tx| panel.copy(CopyKind::Hex, tx));
+        runtime.frame(0.0);
+        assert!(shown(&runtime, "check-hex-icon"), "a check marks the successful copy");
+        assert!(!shown(&runtime, "copy-hex-icon"));
+        let label = runtime
+            .elements()
+            .into_iter()
+            .find(|element| !element.exiting && element.key.as_deref() == Some("copy-hex"))
+            .and_then(|element| element.label);
+        assert_eq!(label.as_deref(), Some("Copied HEX"));
+
+        runtime.update(|panel, tx| panel.copy(CopyKind::Rgb, tx));
+        runtime.frame(0.0);
+        assert!(shown(&runtime, "check-rgb-icon"));
+        assert!(
+            shown(&runtime, "copy-hex-icon"),
+            "the earlier chip returns to the copy glyph"
+        );
     }
 
     #[test]
