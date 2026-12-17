@@ -66,8 +66,9 @@ desktop still declines the chord, the tray and the IPC commands above work.
 
 ## Picker
 
-HSV is the model. A saturation/value square, a hue bar, and an editable hex field. Copy buttons for
-HEX, RGB and HSL. The panel follows the system light/dark theme. Copy feedback lasts 1.2 s, driven by
+HSV is the model. A saturation/value square, a hue bar, and an editable hex field. The panel's
+top color preview shows the value in the default copy format (HEX, RGB, or HSL), and each row has
+its own copy button. The panel follows the system light/dark theme. Copy feedback lasts 1.2 s, driven by
 `AppSpec::poll` and `Tx::wake_after`. There is no persistence in v1: the current color lives while
 the app runs.
 

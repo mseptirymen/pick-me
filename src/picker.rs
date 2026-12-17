@@ -717,7 +717,12 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
                 .fill(rgb.to_rune())
                 .border(1.0, Color::WHITE.alpha(0.25)),
         )
-        .child(text(rgb.hex()).key("hex-label").font(type_::MONO_CAPTION).color(theme.text))
+        .child(
+            text(panel.settings.default_copy.value(rgb))
+                .key("color-preview")
+                .font(type_::MONO_CAPTION)
+                .color(theme.text),
+        )
         .child(spacer())
         .child(
             row()
@@ -1190,6 +1195,33 @@ mod tests {
 
 
 
+
+    #[test]
+    fn the_color_preview_follows_the_default_copy_format() {
+        let mut panel = panel_with_config_home("preview");
+        let config_home = panel.config_home.clone();
+        panel.set_color(Rgb::new(79, 141, 247));
+        let mut runtime = Runtime::new(panel, view, PANEL_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        let preview = |runtime: &Runtime<Panel>| {
+            runtime
+                .elements()
+                .into_iter()
+                .find(|element| element.key.as_deref() == Some("color-preview"))
+                .and_then(|element| element.text)
+                .expect("the color preview is drawn")
+        };
+        assert_eq!(preview(&runtime), "#4F8DF7", "hex shows by default");
+
+        runtime.update(|panel, _| panel.set_default_copy(CopyKind::Rgb));
+        runtime.frame(0.0);
+        assert_eq!(preview(&runtime), "79, 141, 247", "the preview follows RGB");
+
+        runtime.update(|panel, _| panel.set_default_copy(CopyKind::Hsl));
+        runtime.frame(0.0);
+        assert_eq!(preview(&runtime), "218°, 91%, 64%", "the preview follows HSL");
+        let _ = std::fs::remove_dir_all(&config_home);
+    }
 
     #[test]
     fn the_copy_shortcut_copies_the_default_format() {
