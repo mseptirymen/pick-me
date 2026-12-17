@@ -86,6 +86,13 @@ staging and renaming the binary, all without root. A read-only install directory
 binary intact. Release signing is a planned follow-up. `rune-kit`'s `markdown` feature is enabled
 for the modal notes.
 
+For manual testing without a GitHub release, debug builds honor `PICK_ME_MOCK_UPDATE_DIR`:
+`SystemTools` reads `latest.json` and copies the named asset and `SHA256SUMS` from that directory
+instead of calling `curl`; the rest of the update path runs for real. `scripts/mock-update.sh`
+builds the current debug binary and a `0.4.0` fixture binary (`PICK_ME_VERSION_OVERRIDE`, debug
+profile only, wired through `build.rs`), packages a tarball/checksums/`latest.json`, and prints the
+command to run the old binary against the feed.
+
 ## Releases
 
 Distribution is Linux-only, through GitHub releases. The tag push is the release event: bump

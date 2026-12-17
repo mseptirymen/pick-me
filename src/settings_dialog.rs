@@ -762,7 +762,7 @@ fn narrow_footer<S: 'static>(
             .gap(6.0)
             .center_y()
             .child(
-                text(format!("Pick Me {}", env!("CARGO_PKG_VERSION")))
+                text(format!("Pick Me {}", env!("PICK_ME_VERSION")))
                     .key("settings-footer")
                     .font(type_::LABEL)
                     .color(theme.text_secondary.alpha(0.8))
@@ -947,7 +947,7 @@ fn sidebar<S: 'static>(theme: tok::Theme, update: UpdateView<'_>, host: Host<S>,
                                 .gap(4.0)
                                 .center_y()
                                 .child(
-                                    text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                                    text(format!("v{}", env!("PICK_ME_VERSION")))
                                         .key("version-label")
                                         .font(type_::LABEL)
                                         .color(theme.text_secondary.alpha(0.8)),

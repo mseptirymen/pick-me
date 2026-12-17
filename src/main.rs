@@ -173,7 +173,7 @@ impl Shell {
             return;
         };
         std::thread::spawn(move || {
-            let result = update::check_latest(&update::SystemTools);
+            let result = update::check_latest(&update::SystemTools::new());
             handle.update(move |shell, _| shell.on_update_check(generation, result));
         });
     }
@@ -237,7 +237,7 @@ impl Shell {
             };
             let result = update::install_with(
                 &release,
-                &update::SystemTools,
+                &update::SystemTools::new(),
                 &exe,
                 &data_home,
                 &std::env::temp_dir(),
@@ -400,7 +400,7 @@ fn startup(args: &[String]) -> Startup {
 
 /// The line `--version` prints.
 fn version_line() -> String {
-    format!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
+    format!("{} {}", env!("CARGO_PKG_NAME"), env!("PICK_ME_VERSION"))
 }
 
 /// `--version` wins over every other flag, so asking for the version can never open a panel
@@ -685,7 +685,7 @@ mod tests {
 
     #[test]
     fn the_version_line_names_the_app_and_its_version() {
-        assert_eq!(version_line(), format!("pick-me {}", env!("CARGO_PKG_VERSION")));
+        assert_eq!(version_line(), format!("pick-me {}", env!("PICK_ME_VERSION")));
     }
 
     #[test]

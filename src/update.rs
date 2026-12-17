@@ -465,7 +465,39 @@ pub trait Tools {
     fn extract(&self, archive: &Path, dest: &Path) -> Result<(), String>;
 }
 
-pub struct SystemTools;
+pub struct SystemTools {
+    #[cfg(debug_assertions)]
+    mock_dir: Option<PathBuf>,
+}
+
+impl SystemTools {
+    pub fn new() -> Self {
+        Self {
+            #[cfg(debug_assertions)]
+            mock_dir: std::env::var_os("PICK_ME_MOCK_UPDATE_DIR")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    #[allow(dead_code)]
+    pub fn mock(dir: PathBuf) -> Self {
+        Self { mock_dir: Some(dir) }
+    }
+}
+
+#[cfg(debug_assertions)]
+fn mock_source(dir: &Path, url: &str) -> Result<PathBuf, String> {
+    if url == API_LATEST {
+        return Ok(dir.join("latest.json"));
+    }
+    let file = url.rsplit('/').next().unwrap_or("");
+    if file.is_empty() || file == "." || file == ".." || file.contains('\\') {
+        return Err("invalid mock update path".into());
+    }
+    Ok(dir.join(file))
+}
 
 const CURL_ARGS: [&str; 9] = [
     "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "10", "--max-time", "120",
@@ -522,11 +554,22 @@ fn tar_extract_args(archive: &Path, dest: &Path) -> Vec<String> {
 
 impl Tools for SystemTools {
     fn fetch_text(&self, url: &str) -> Result<String, String> {
+        #[cfg(debug_assertions)]
+        if let Some(dir) = &self.mock_dir {
+            let path = mock_source(dir, url)?;
+            return std::fs::read_to_string(&path).map_err(|err| format!("{}: {err}", path.display()));
+        }
         let bytes = run("curl", &curl_text_args(url))?;
         String::from_utf8(bytes).map_err(|_| "release response is not UTF-8".into())
     }
 
     fn download(&self, url: &str, dest: &Path) -> Result<(), String> {
+        #[cfg(debug_assertions)]
+        if let Some(dir) = &self.mock_dir {
+            let source = mock_source(dir, url)?;
+            std::fs::copy(&source, dest).map_err(|err| format!("{}: {err}", source.display()))?;
+            return Ok(());
+        }
         run("curl", &curl_download_args(url, dest))?;
         Ok(())
     }
@@ -584,7 +627,7 @@ pub fn check_latest(tools: &dyn Tools) -> Result<Option<Release>, String> {
         eprintln!("pick-me: update tag invalid: {err}");
         "The latest release has an unsupported version tag.".to_owned()
     })?;
-    if !is_newer(&version, env!("CARGO_PKG_VERSION")) {
+    if !is_newer(&version, env!("PICK_ME_VERSION")) {
         return Ok(None);
     }
     Ok(Some(Release {
@@ -1074,6 +1117,36 @@ mod tests {
         let extract = tar_extract_args(Path::new("/tmp/a.tar.gz"), Path::new("/tmp/dir"));
         assert!(extract.iter().any(|a| a == "--no-same-owner"));
         assert!(extract.iter().any(|a| a == "--no-same-permissions"));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn mock_system_tools_reads_and_downloads_from_a_local_feed() {
+        let dir = temp_dir("mock-feed");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("latest.json"),
+            "{\"tag_name\":\"v999.0.0\",\"published_at\":\"2026-12-17T10:00:00Z\",\"body\":\"## New\\n- Mock\"}",
+        )
+        .unwrap();
+        let release = check_latest(&SystemTools::mock(dir.clone())).unwrap().expect("mock release");
+        assert_eq!(release.version, "999.0.0");
+        assert_eq!(release.notes, "## New\n- Mock");
+
+        let tools = SystemTools::mock(dir.clone());
+        let target = host_target().unwrap();
+        let stem = asset_stem("999.0.0", target).unwrap();
+        let archive_url = tarball_url("999.0.0", target, &stem).unwrap();
+        std::fs::write(dir.join(format!("{stem}.tar.gz")), b"mock-tarball").unwrap();
+        std::fs::write(dir.join("SHA256SUMS"), format!("{}  {stem}.tar.gz\n", hex(&sha256(b"mock-tarball")))).unwrap();
+        let dest = dir.join("download.tar.gz");
+        tools.download(&archive_url, &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"mock-tarball");
+        assert!(tools.fetch_text(&sums_url("999.0.0")).unwrap().contains(&stem));
+
+        let err = tools.download("https://example.invalid/..", &dest).unwrap_err();
+        assert!(err.contains("mock"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn hex(bytes: &[u8]) -> String {
