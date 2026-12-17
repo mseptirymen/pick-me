@@ -23,6 +23,9 @@ use crate::settings_dialog::{MenuKind, SegmentAction};
 pub const PANEL_SIZE: (f32, f32) = (320.0, 581.0);
 const INNER_WIDTH: f32 = PANEL_SIZE.0 - 28.0;
 const SV_SIZE: f32 = INNER_WIDTH;
+const CARD_GAP: f32 = 12.0;
+/// The notice's label line joins the body after one card gap.
+const NOTICE_ROW: f32 = CARD_GAP + 15.0;
 
 fn default_color() -> Rgb {
     Rgb::new(79, 141, 247)
@@ -922,16 +925,25 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
         .child(pick);
     if let Some(notice) = &panel.notice {
         picker_body = picker_body.child(
-            text(notice.clone()).font(type_::LABEL).color(danger()).truncate(),
+            text(notice.clone())
+                .key("panel-notice")
+                .font(type_::LABEL)
+                .color(danger())
+                .truncate(),
         );
     }
 
+    let card_height = if panel.notice.is_some() {
+        PANEL_SIZE.1 + NOTICE_ROW
+    } else {
+        PANEL_SIZE.1
+    };
     let card = col()
         .key("panel")
         .w(PANEL_SIZE.0)
-        .h(PANEL_SIZE.1)
+        .h(card_height)
         .padding(14.0)
-        .gap(12.0)
+        .gap(CARD_GAP)
         .fill(theme.card)
         .border(1.0, if dark { Color::WHITE.alpha(0.08) } else { Color::BLACK.alpha(0.06) })
         .radius(14.0)
@@ -947,7 +959,7 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
     let (window_width, window_height) = cx.window_size();
     let floating = window_width > PANEL_SIZE.0 + 1.0;
     let x = if floating { (window_width - PANEL_SIZE.0) * 0.5 } else { 0.0 };
-    let y = if floating { 64.0f32.min((window_height - PANEL_SIZE.1).max(0.0)) } else { 0.0 };
+    let y = if floating { 64.0f32.min((window_height - card_height).max(0.0)) } else { 0.0 };
     el()
         .key("scrim")
         .w_full()
@@ -1072,6 +1084,23 @@ mod tests {
         runtime.frame(0.0);
         let [_, _, _, height] = rect(&runtime, "panel");
         assert_eq!(height, 581.0, "the panel ends just after the pick button");
+    }
+
+    #[test]
+    fn a_notice_grows_the_card_to_fit_it() {
+        let mut panel = state();
+        panel.notice = Some("Screen capture unavailable.".into());
+        let mut runtime = Runtime::new(panel, view, (1000.0, 700.0), Env::new(true, 2.0));
+        runtime.frame(0.0);
+        let [_, card_y, _, height] = rect(&runtime, "panel");
+        assert_eq!(height, 608.0, "the card grows by the notice row");
+        let [_, notice_y, _, notice_h] = rect(&runtime, "panel-notice");
+        assert!(
+            notice_y + notice_h <= card_y + height,
+            "the notice fits inside the card: notice ends at {}, card at {}",
+            notice_y + notice_h,
+            card_y + height
+        );
     }
 
     #[test]

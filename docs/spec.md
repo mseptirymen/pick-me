@@ -93,8 +93,9 @@ of showing it late.
 - Pressing the shortcut again cancels a pick in progress, and so does Escape — both close the
   picker entirely, with the panel staying hidden. The **Cancel** button returns to the panel
   without changing the color or touching the clipboard.
-- A capture that cannot start or fails reopens the panel with a short inline notice; the real error
-  goes to stderr.
+- A capture that cannot start or fails reopens the panel with a short inline notice below the
+  pick button; the card grows by one row when a notice is present so the message stays inside
+  it. The real error goes to stderr.
 
 ### Capture backends
 
