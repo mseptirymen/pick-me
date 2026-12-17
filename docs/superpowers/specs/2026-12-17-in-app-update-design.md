@@ -75,18 +75,19 @@ relies on: `curl` and `tar`.
   `install.sh`. Refuses to update and reports an error if the executable's directory is not
   writable — no `sudo` and no privilege escalation.
 - Refreshes the desktop entry and icon in-process with `desktop::install`, keeping the current
-  executable path.
+  executable path, before swapping the binary so a desktop-entry failure aborts with the old
+  binary still in place.
 - On any failure the old binary and desktop entry remain intact; temp and staging files are
   removed.
 
 ### Restart
 
-- After a successful install, the old process spawns the new executable with an internal
-  environment variable carrying its own PID and then quits through the app handle.
-- The new process sees the variable, waits until `/proc/<old-pid>` disappears so the
-  single-instance socket, tray and shortcuts are released, then starts normally into the tray
-  (without reopening the settings window).
-- Shortcuts and tray come back from the normal startup path.
+- After a successful install, the app requests Rune's built-in relaunch (`Tx::relaunch`):
+  the old process quits, and once it has exited the same executable is started again with the
+  same arguments. Rune's relaunch path already waits for the previous process, so the
+  single-instance socket, tray and shortcuts are released before the new process starts.
+- The new process starts normally into the tray (without reopening the settings window), and
+  shortcuts and tray come back from the normal startup path.
 
 ## Safety against injection
 
