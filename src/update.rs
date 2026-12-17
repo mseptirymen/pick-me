@@ -4,6 +4,8 @@
 //! everything downloaded is validated before the installed binary is replaced.
 
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 pub const API_LATEST: &str = "https://api.github.com/repos/mseptirymen/pick-me/releases/latest";
 pub const BASE_URL: &str = "https://github.com/mseptirymen/pick-me";
@@ -614,6 +616,46 @@ fn sums_url(version: &str) -> String {
     format!("{BASE_URL}/releases/download/v{version}/SHA256SUMS")
 }
 
+const RESTART_ENV: &str = "PICK_ME_RESTART_AFTER";
+
+/// Start the newly installed executable with no arguments, passing the old process's PID so the
+/// new process waits for the single-instance socket and overlays to be released first.
+pub fn spawn_restart(exe: &Path) -> Result<(), String> {
+    let mut command = std::process::Command::new(exe);
+    command
+        .env(RESTART_ENV, std::process::id().to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Ok(dir) = std::env::current_dir() {
+        command.current_dir(dir);
+    }
+    command.spawn().map(drop).map_err(|err| format!("Could not restart Pick Me: {err}"))
+}
+
+/// A restarted process waits here until the old process has exited, so the single-instance socket
+/// and tray are free before startup.
+pub fn wait_for_restart_previous() {
+    let Some(previous) = std::env::var_os(RESTART_ENV)
+        .and_then(|value| value.to_str().and_then(|text| text.parse::<u32>().ok()))
+    else {
+        return;
+    };
+    let proc_root = Path::new("/proc");
+    wait_for_process(proc_root, previous, Duration::from_secs(10));
+}
+
+fn wait_for_process(proc_root: &Path, pid: u32, timeout: Duration) {
+    if pid == std::process::id() {
+        return;
+    }
+    let path = proc_root.join(pid.to_string());
+    let deadline = Instant::now() + timeout;
+    while path.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 pub fn check_latest(tools: &dyn Tools) -> Result<Option<Release>, String> {
     let json = tools.fetch_text(API_LATEST).map_err(|err| {
         eprintln!("pick-me: update check failed: {err}");
@@ -1146,6 +1188,42 @@ mod tests {
 
         let err = tools.download("https://example.invalid/..", &dest).unwrap_err();
         assert!(err.contains("mock"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restart_wait_returns_only_after_the_previous_process_is_gone() {
+        let dir = temp_dir("wait-pid");
+        let proc_root = dir.join("proc");
+        std::fs::create_dir_all(proc_root.join("424242")).unwrap();
+        let cleanup_root = proc_root.clone();
+        let remover = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            std::fs::remove_dir_all(cleanup_root.join("424242")).unwrap();
+        });
+        let started = Instant::now();
+        wait_for_process(&proc_root, 424242, Duration::from_secs(2));
+        assert!(started.elapsed() >= Duration::from_millis(30), "it waited for the old process");
+        remover.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spawn_restart_runs_the_installed_path_with_the_old_pid_marker() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("spawn-restart");
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("fake-pick-me");
+        std::fs::write(&exe, "#!/bin/sh\nprintf '%s' \"$PICK_ME_RESTART_AFTER\" > \"$0.out\"\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        spawn_restart(&exe).unwrap();
+        let out = dir.join("fake-pick-me.out");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !out.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), std::process::id().to_string());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

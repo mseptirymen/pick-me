@@ -244,7 +244,13 @@ impl Shell {
                 &mut on_phase,
             );
             match result {
-                Ok(()) => handle.update(move |shell, tx| shell.on_install_done(generation, release, tx)),
+                Ok(()) => match update::spawn_restart(&exe) {
+                    Ok(()) => handle.update(move |shell, tx| shell.on_install_done(generation, release, tx)),
+                    Err(err) => {
+                        let message = format!("The update was installed, but it could not restart: {err}. Quit Pick Me from the tray and start it again.");
+                        handle.update(move |shell, _| shell.on_install_failed(generation, release, message));
+                    }
+                },
                 Err(message) => handle.update(move |shell, _| shell.on_install_failed(generation, release, message)),
             }
         });
@@ -265,7 +271,7 @@ impl Shell {
             return;
         }
         self.update_state = UpdateState::Restarting(release);
-        tx.relaunch();
+        tx.quit();
     }
 
     pub(crate) fn on_install_failed(&mut self, generation: u64, release: update::Release, message: String) {
@@ -410,6 +416,7 @@ fn asks_for_version(args: &[String]) -> bool {
 }
 
 fn main() {
+    update::wait_for_restart_previous();
     rune::set_app_id("dev.mich.pick-me");
     let args: Vec<String> = std::env::args().collect();
     match startup(&args) {

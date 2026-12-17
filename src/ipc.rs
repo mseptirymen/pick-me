@@ -9,12 +9,11 @@ use rune::{AppHandle, OverlayHandle};
 use crate::Shell;
 use crate::picker::Panel;
 
-/// The command a launch asks for, if any. A process relaunched by an in-app update keeps its
-/// original arguments (Rune replays them), so it starts bare in the tray instead of replaying
-/// `--toggle`/`--open`/`--pick`.
+/// The command a launch asks for, if any. A process restarted by an in-app update starts bare in
+/// the tray instead of replaying `--toggle`/`--open`/`--pick`.
 pub fn command_from_args() -> Option<&'static str> {
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    command_from_args_in(&args, std::env::var_os("RUNE_RELAUNCH_AFTER").is_some())
+    command_from_args_in(&args, std::env::var_os("PICK_ME_RESTART_AFTER").is_some())
 }
 
 fn command_from_args_in(args: &[std::ffi::OsString], relaunched: bool) -> Option<&'static str> {

@@ -71,10 +71,12 @@ the panel directly (as the tray icon does).
 the narrow card footer) shows the version and a refresh button; opening settings checks GitHub
 read-only, and an update is installed only after the user clicks **Update** and then **Update now**
 in the modal (version, date, Markdown release notes in a nested card). After a successful install
-`Tx::relaunch` restarts the app; the relaunched process ignores its replayed CLI command
-(`RUNE_RELAUNCH_AFTER` in the environment) so it starts bare in the tray. An install failure that
-happens while settings is closed keeps its modal state so reopening settings shows the error, and
-the automatic check on open does not replace it.
+the worker spawns the known executable path with no arguments and `PICK_ME_RESTART_AFTER=<old
+pid>` in the environment, then quits; the new process waits for `/proc/<old pid>` to disappear so
+the single-instance socket and overlays are released, and starts bare in the tray. Do not use
+`Tx::relaunch` here: after the rename it resolves `/proc/self/exe` to the deleted old inode. An
+install failure that happens while settings is closed keeps its modal state so reopening settings
+shows the error, and the automatic check on open does not replace it.
 
 Safety rules: no shell (`curl` and `tar` run with fixed argv via `Command`); `tag_name` must be
 plain `MAJOR.MINOR.PATCH`; asset names are built from the validated version plus a hardcoded
