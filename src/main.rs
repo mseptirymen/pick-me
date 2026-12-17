@@ -22,8 +22,29 @@ use crate::eyedropper::Eyedropper;
 use crate::picker::{CopyKind, PANEL_SIZE, Panel};
 use crate::settings::Settings;
 
-/// The windowless host app: it owns the tray and the global shortcut, and the two overlays do
-/// the visible work. Its primary window is the settings window, opened on demand.
+/// The window's state for one app-owned shortcut.
+#[derive(Default)]
+pub(crate) struct ShortcutSlot {
+    /// The chord the desktop currently has bound (what the recorder shows).
+    pub(crate) applied: Option<rune::Shortcut>,
+    /// A change is with the controller.
+    pub(crate) pending: bool,
+    /// The binding is released because a recorder is listening.
+    pub(crate) suspended: bool,
+    /// Why the desktop refused or withdrew a chord, shown under the recorder.
+    pub(crate) message: Option<String>,
+    pub(crate) recorder: rune_kit::ShortcutRecorderState,
+}
+
+impl ShortcutSlot {
+    fn show(&mut self, chord: Option<rune::Shortcut>) {
+        self.applied = chord.clone();
+        self.recorder = rune_kit::ShortcutRecorderState::new(chord);
+    }
+}
+
+/// The windowless host app: it owns the tray and the global shortcuts, and the two overlays
+/// do the visible work. Its primary window is the settings window, opened on demand.
 #[derive(Default)]
 pub(crate) struct Shell {
     pub(crate) panel: Option<OverlayHandle<Panel>>,
@@ -38,83 +59,114 @@ pub(crate) struct Shell {
     pub(crate) done: bool,
     /// The shortcut controller, once it has picked its backend.
     pub(crate) shortcuts: Option<shortcut::Link>,
-    /// The chord the desktop currently has bound (what the recorder shows).
-    pub(crate) shortcut_applied: Option<rune::Shortcut>,
-    /// A change is with the controller.
-    pub(crate) shortcut_pending: bool,
-    /// The binding is released because the recorder is listening.
-    pub(crate) shortcut_suspended: bool,
-    /// Why the desktop refused or withdrew a chord, shown under the recorder.
-    pub(crate) shortcut_message: Option<String>,
-    pub(crate) shortcut_recorder: rune_kit::ShortcutRecorderState,
+    /// Per-action shortcut state: pick at index 0, panel at index 1.
+    pub(crate) shortcut_slots: [ShortcutSlot; 2],
     /// Which settings page is showing.
     pub(crate) page: settings_dialog::Page,
 }
 
 impl Shell {
-    /// Install the controller link and the chord it bound at startup.
-    pub(crate) fn attach_shortcuts(&mut self, link: shortcut::Link, chord: Option<rune::Shortcut>) {
-        self.shortcuts = Some(link);
-        self.show_shortcut(chord);
+    pub(crate) fn shortcut(&self, action: shortcut::Action) -> &ShortcutSlot {
+        &self.shortcut_slots[action.index()]
     }
 
-    fn show_shortcut(&mut self, chord: Option<rune::Shortcut>) {
-        self.shortcut_applied = chord.clone();
-        self.settings.shortcut = chord.clone();
-        self.shortcut_recorder = rune_kit::ShortcutRecorderState::new(chord);
+    pub(crate) fn shortcut_mut(&mut self, action: shortcut::Action) -> &mut ShortcutSlot {
+        &mut self.shortcut_slots[action.index()]
+    }
+
+    /// Install the controller link and the chords it bound at startup.
+    pub(crate) fn attach_shortcuts(&mut self, link: shortcut::Link, chords: shortcut::Chords) {
+        self.shortcuts = Some(link);
+        self.show_shortcut(shortcut::Action::Pick, chords.pick);
+        self.show_shortcut(shortcut::Action::Panel, chords.panel);
+    }
+
+    fn show_shortcut(&mut self, action: shortcut::Action, chord: Option<rune::Shortcut>) {
+        let for_settings = chord.clone();
+        self.shortcut_mut(action).show(chord);
+        match action {
+            shortcut::Action::Pick => self.settings.shortcut = for_settings,
+            shortcut::Action::Panel => self.settings.panel_shortcut = for_settings,
+        }
     }
 
     pub(crate) fn on_shortcut_event(&mut self, event: shortcut::ShortcutEvent) {
         match event {
-            shortcut::ShortcutEvent::Applied(chord) => {
-                let changed = self.shortcut_applied != chord;
-                self.shortcut_pending = false;
-                self.shortcut_message = None;
-                self.show_shortcut(chord.clone());
+            shortcut::ShortcutEvent::Applied { action, chord } => {
+                let changed = self.shortcut(action).applied != chord;
+                {
+                    let slot = self.shortcut_mut(action);
+                    slot.pending = false;
+                    slot.message = None;
+                    slot.show(chord.clone());
+                }
                 if changed {
-                    self.set_shortcut(chord);
+                    self.set_shortcut(action, chord);
                 }
             }
-            shortcut::ShortcutEvent::Denied { message } => {
-                self.shortcut_pending = false;
-                self.shortcut_message = Some(message);
-                let applied = self.shortcut_applied.clone();
-                self.show_shortcut(applied);
+            shortcut::ShortcutEvent::Denied { action, message } => {
+                let slot = self.shortcut_mut(action);
+                slot.pending = false;
+                slot.message = Some(message);
+                let applied = slot.applied.clone();
+                slot.show(applied);
             }
-            shortcut::ShortcutEvent::Revoked(message) => {
-                self.shortcut_message = Some(message);
+            shortcut::ShortcutEvent::Revoked { action, message } => {
+                let slot = self.shortcut_mut(action);
+                slot.message = Some(message);
                 // Nothing is bound now: let the same chord be recorded again.
-                self.shortcut_recorder.mark_unregistered();
+                slot.recorder.mark_unregistered();
             }
         }
     }
 
-    /// Release the global chord while the recorder listens, so the very chord it is meant to
-    /// record reaches the field instead of starting a pick, and put the current chord back
-    /// once recording ends (unless a change is on its way to the controller).
+    /// Take the panel's snapshot of one shortcut unless its recorder is busy and the chord
+    /// actually changed.
+    pub(crate) fn sync_shortcut_slot(&mut self, action: shortcut::Action, chord: Option<rune::Shortcut>) {
+        let slot = self.shortcut_mut(action);
+        if !slot.recorder.is_recording() && slot.applied != chord {
+            slot.show(chord);
+        }
+    }
+
+    /// Release both global chords while either recorder listens, so the chord being recorded
+    /// reaches the field instead of firing, and put the current chords back once recording
+    /// ends (unless a change for that action is on its way to the controller).
     pub(crate) fn sync_shortcut_suspension(&mut self) {
-        let recording = self.shortcut_recorder.is_recording();
+        let recording = shortcut::Action::ALL
+            .iter()
+            .any(|action| self.shortcut(*action).recorder.is_recording());
         let Some(link) = self.shortcuts.clone() else {
             return;
         };
-        if recording && !self.shortcut_suspended {
-            link.suspend();
-            self.shortcut_suspended = true;
-        } else if !recording && self.shortcut_suspended && !self.shortcut_pending {
-            link.resume(self.shortcut_applied.clone());
-            self.shortcut_suspended = false;
+        for action in shortcut::Action::ALL {
+            let slot = self.shortcut_mut(action);
+            if recording && !slot.suspended {
+                link.suspend(action);
+                slot.suspended = true;
+            } else if !recording && slot.suspended && !slot.pending {
+                link.resume(action, slot.applied.clone());
+                slot.suspended = false;
+            }
         }
     }
 
     /// Persist an accepted chord through the panel when one is attached, as the other
     /// settings do.
-    fn set_shortcut(&mut self, chord: Option<rune::Shortcut>) {
+    fn set_shortcut(&mut self, action: shortcut::Action, chord: Option<rune::Shortcut>) {
         match &self.panel {
             Some(panel) => {
                 let panel = panel.clone();
-                panel.update(move |panel, _| panel.set_shortcut(chord));
+                panel.update(move |panel, _| match action {
+                    shortcut::Action::Pick => panel.set_shortcut(chord),
+                    shortcut::Action::Panel => panel.set_panel_shortcut(chord),
+                });
             }
             None => {
+                match action {
+                    shortcut::Action::Pick => self.settings.shortcut = chord,
+                    shortcut::Action::Panel => self.settings.panel_shortcut = chord,
+                }
                 picker::persist_settings(&self.settings, &mut self.settings_error, &self.config_home);
             }
         }
@@ -151,20 +203,29 @@ pub(crate) fn shell_page(shell: &mut Shell, tx: &mut Tx, page: settings_dialog::
     // A page switch is navigation, not a layout change to watch: land it in one frame.
 }
 
-pub(crate) fn shell_record_shortcut(shell: &mut Shell, chord: Option<&rune::Shortcut>, _tx: &mut Tx) -> Result<(), rune::ShortcutError> {
-    if shell.shortcut_pending || shell.shortcuts.is_none() {
+pub(crate) fn shell_record_shortcut(
+    shell: &mut Shell,
+    action: shortcut::Action,
+    chord: Option<&rune::Shortcut>,
+    _tx: &mut Tx,
+) -> Result<(), rune::ShortcutError> {
+    if shell.shortcut(action).pending || shell.shortcuts.is_none() {
         return Err(rune::ShortcutError::NotRunning);
     }
     if let Some(link) = &shell.shortcuts {
-        link.set(chord.cloned());
-        shell.shortcut_pending = true;
-        shell.shortcut_message = None;
+        link.set(action, chord.cloned());
     }
+    let slot = shell.shortcut_mut(action);
+    slot.pending = true;
+    slot.message = None;
     Ok(())
 }
 
-pub(crate) fn shell_shortcut_recorder(shell: &mut Shell) -> &mut rune_kit::ShortcutRecorderState {
-    &mut shell.shortcut_recorder
+pub(crate) fn shell_shortcut_recorder(
+    shell: &mut Shell,
+    action: shortcut::Action,
+) -> &mut rune_kit::ShortcutRecorderState {
+    &mut shell.shortcut_mut(action).recorder
 }
 
 /// The settings window's poll: notice the recorder starting or ending, so the global chord is
@@ -177,6 +238,13 @@ fn settings_poll(shell: &mut Shell, _time: f64, _tx: &mut Tx) -> bool {
 fn open_shortcut(shell: &mut Shell, _tx: &mut Tx) {
     if let Some(panel) = &shell.panel {
         panel.update(|panel, tx| panel.toggle(tx));
+    }
+}
+
+/// The panel shortcut: open the panel directly, never the eyedropper.
+pub(crate) fn open_panel(shell: &mut Shell, _tx: &mut Tx) {
+    if let Some(panel) = &shell.panel {
+        panel.update(|panel, tx| panel.open(tx));
     }
 }
 
@@ -313,7 +381,7 @@ fn run(command: Option<&'static str>) {
     app.handle().set_color_scheme(saved.theme.color_scheme());
     // The app owns the shortcut: the controller binds it while the app runs and releases it
     // when the process ends.
-    shortcut::start(app.handle(), saved.shortcut.clone());
+    shortcut::start(app.handle(), shortcut::Chords::from(&saved));
 
     let panel_overlay = app.overlay(
         OverlaySpec::new("panel", PANEL_SIZE, picker::view)
@@ -375,6 +443,7 @@ fn run(command: Option<&'static str>) {
                     let kind = panel.settings.default_copy;
                     panel.copy(kind, tx);
                 }),
+                "settings" => tray_panel.update(|panel, _| panel.open_settings()),
                 "quit" => tray_app.quit(),
                 _ => {}
             },
@@ -420,6 +489,7 @@ fn tray_menu() -> Vec<TrayItem> {
         TrayItem::Separator,
         TrayItem::action("copy", "Copy Current Color"),
         TrayItem::Separator,
+        TrayItem::action("settings", "Settings"),
         TrayItem::action("quit", "Quit"),
     ]
 }
@@ -456,6 +526,34 @@ fn tray_icon() -> TrayIcon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tray_menu_puts_settings_directly_above_quit() {
+        let menu = tray_menu();
+        let action_ids: Vec<Option<&str>> = menu
+            .iter()
+            .map(|item| match item {
+                TrayItem::Action { id, .. } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let settings = action_ids
+            .iter()
+            .position(|id| *id == Some("settings"))
+            .expect("the tray menu has a settings item");
+        let quit = action_ids
+            .iter()
+            .position(|id| *id == Some("quit"))
+            .expect("the tray menu has a quit item");
+        assert_eq!(settings + 1, quit, "settings sits directly above quit");
+        match &menu[settings] {
+            TrayItem::Action { label, enabled, .. } => {
+                assert_eq!(label, "Settings");
+                assert!(*enabled);
+            }
+            other => panic!("expected an enabled action, got {other:?}"),
+        }
+    }
 
     #[test]
     fn the_version_line_names_the_app_and_its_version() {

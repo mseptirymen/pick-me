@@ -1,8 +1,8 @@
 //! Persisted user settings: appearance, the default copy format, launch-on-startup, and the
-//! pick shortcut.
+//! pick and panel shortcuts.
 //!
 //! Stored as `key=value` lines in `$XDG_CONFIG_HOME/pick-me/settings.txt`. The format is
-//! deliberately hand-rolled: four keys do not justify a serialization dependency, and a
+//! deliberately hand-rolled: five keys do not justify a serialization dependency, and a
 //! tolerant reader means a hand-edited or partially written file still loads.
 
 use std::path::{Path, PathBuf};
@@ -15,6 +15,11 @@ use crate::picker::CopyKind;
 /// key (`AGENTS.md`).
 pub fn default_shortcut() -> Shortcut {
     "ctrl+alt+c".parse().expect("the built-in chord parses")
+}
+
+/// The built-in chord that opens the panel directly, also literal Control on every platform.
+pub fn default_panel_shortcut() -> Shortcut {
+    "ctrl+alt+p".parse().expect("the built-in chord parses")
 }
 
 /// Whether the panel follows the system theme or pins light or dark.
@@ -78,6 +83,7 @@ pub struct Settings {
     pub default_copy: CopyKind,
     pub launch_on_startup: bool,
     pub shortcut: Option<Shortcut>,
+    pub panel_shortcut: Option<Shortcut>,
 }
 
 impl Default for Settings {
@@ -87,6 +93,7 @@ impl Default for Settings {
             default_copy: CopyKind::Hex,
             launch_on_startup: false,
             shortcut: Some(default_shortcut()),
+            panel_shortcut: Some(default_panel_shortcut()),
         }
     }
 }
@@ -117,16 +124,17 @@ impl Settings {
     }
 
     pub fn encode(&self) -> String {
-        let shortcut = match &self.shortcut {
+        let chord = |shortcut: &Option<Shortcut>| match shortcut {
             Some(chord) => chord.to_string(),
             None => "none".to_owned(),
         };
         format!(
-            "theme={}\ndefault_copy={}\nlaunch_on_startup={}\nshortcut={}\n",
+            "theme={}\ndefault_copy={}\nlaunch_on_startup={}\nshortcut={}\npanel_shortcut={}\n",
             self.theme.key(),
             self.default_copy.key(),
             self.launch_on_startup,
-            shortcut
+            chord(&self.shortcut),
+            chord(&self.panel_shortcut)
         )
     }
 
@@ -154,18 +162,29 @@ impl Settings {
                     "false" => settings.launch_on_startup = false,
                     _ => {}
                 },
-                "shortcut" => match value.trim() {
-                    "none" => settings.shortcut = None,
-                    text => {
-                        if let Ok(chord) = text.parse::<Shortcut>() {
-                            settings.shortcut = Some(chord);
-                        }
+                "shortcut" => {
+                    if let Some(chord) = decode_shortcut(value) {
+                        settings.shortcut = chord;
                     }
-                },
+                }
+                "panel_shortcut" => {
+                    if let Some(chord) = decode_shortcut(value) {
+                        settings.panel_shortcut = chord;
+                    }
+                }
                 _ => {}
             }
         }
         settings
+    }
+}
+
+/// Decode a saved shortcut value. `None` means the line is not a usable chord, so the
+/// default stays; `Some(None)` is the explicit `none` that disables the shortcut.
+fn decode_shortcut(value: &str) -> Option<Option<Shortcut>> {
+    match value.trim() {
+        "none" => Some(None),
+        text => text.parse::<Shortcut>().ok().map(Some),
     }
 }
 
@@ -227,6 +246,33 @@ mod tests {
         assert!(text.contains("theme=system"), "{text}");
         assert!(text.contains("default_copy=hex"), "{text}");
         assert!(text.contains("launch_on_startup=false"), "{text}");
+        assert!(text.contains("shortcut=ctrl+alt+c"), "{text}");
+        assert!(text.contains("panel_shortcut=ctrl+alt+p"), "{text}");
+    }
+
+    #[test]
+    fn the_panel_shortcut_round_trips_and_none_is_kept() {
+        let chord: rune::Shortcut = "ctrl+alt+p".parse().unwrap();
+        let settings = Settings { panel_shortcut: Some(chord), ..Settings::default() };
+        assert!(settings.encode().contains("panel_shortcut=ctrl+alt+p"));
+        assert_eq!(Settings::decode(&settings.encode()), settings);
+
+        let cleared = Settings { panel_shortcut: None, ..Settings::default() };
+        assert!(cleared.encode().contains("panel_shortcut=none"));
+        assert_eq!(
+            Settings::decode(&cleared.encode()).panel_shortcut,
+            None,
+            "none survives a reload"
+        );
+    }
+
+    #[test]
+    fn a_missing_or_unreadable_panel_shortcut_falls_back_to_the_default() {
+        assert_eq!(Settings::decode("theme=dark\n").panel_shortcut, Some(default_panel_shortcut()));
+        assert_eq!(
+            Settings::decode("panel_shortcut=not a chord\n").panel_shortcut,
+            Some(default_panel_shortcut())
+        );
     }
 
     #[test]

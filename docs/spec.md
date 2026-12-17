@@ -14,7 +14,7 @@ after an OnDemand layer surface maps, which would otherwise close the picker rig
 ## Shell
 
 - One windowless Rune app owns the tray item, the global shortcut, and two native overlays.
-- The **panel** is a full-screen transparent layer-shell overlay. A 320×448 card floats at the top
+- The **panel** is a full-screen transparent layer-shell overlay. A 320×581 card floats at the top
   centre with a shadow; the transparent rest is a scrim. Clicking the scrim dismisses the panel.
   A full-screen overlay gives the card proper placement on Wayland and lets clicks and keys work
   without owning a toplevel window.
@@ -49,14 +49,15 @@ pick-me --open     # show the panel
 pick-me --pick     # start the screen eyedropper
 ```
 
-These remain the manual fallbacks, but the app now owns its shortcut and is bound to
-`ctrl+alt+c` by default, changeable on the settings window's **Shortcuts** page
-(`shortcut=` in `settings.txt`). On Hyprland 0.57+ the app binds it through the compositor's
-client-managed hotkeys (`xx_hotkey_manager_v1`): the chord is committed by the app, a denied
-commit leaves the previous chord bound, and the binding is released when the app exits — so the
-shortcut does nothing while Pick Me is not running and no compositor configuration is written.
-A compositor bind that execs `pick-me --toggle` for the same chord would fire twice; remove it,
-and Hyprland's denial message then names the conflicting bind.
+These remain the manual fallbacks, but the app now owns its shortcuts and is bound to
+`ctrl+alt+c` (screen pick) and `ctrl+alt+p` (open the panel) by default, changeable on the
+settings window's **Shortcuts** page (`shortcut=` and `panel_shortcut=` in `settings.txt`). On
+Hyprland 0.57+ the app binds both through the compositor's client-managed hotkeys
+(`xx_hotkey_manager_v1`): each chord is committed by the app, a denied commit leaves the previous
+chord bound, and the bindings are released when the app exits — so the shortcuts do nothing while
+Pick Me is not running and no compositor configuration is written. A compositor bind that execs
+`pick-me --toggle` for the same chord would fire twice; remove it, and Hyprland's denial message
+then names the conflicting bind.
 
 Elsewhere the chord goes through rune's global shortcut: the GlobalShortcuts portal on Wayland
 desktops that honour it (which needs the bundled `packaging/dev.mich.pick-me.desktop` installed),
@@ -65,29 +66,36 @@ desktop still declines the chord, the tray and the IPC commands above work.
 
 ## Picker
 
-HSV is the model. A saturation/value square, a hue bar, and an editable hex field. Copy buttons for
-HEX, RGB and HSL. The panel follows the system light/dark theme. Copy feedback lasts 1.2 s, driven by
+HSV is the model. A saturation/value square, a hue bar, and an editable hex field. The panel's
+top color preview shows the value in the default copy format — RGB and HSL carry their label as
+`RGB (...)` / `HSL (...)` — and each row has its own copy icon button (a checkmark for 1.2 s after
+copying). A hairline separates the value rows from the **Pick from screen** button, which shows
+the chosen pick chord as keycaps at its right (nothing when the shortcut is cleared). The panel
+follows the system light/dark theme. Copy feedback lasts 1.2 s, driven by
 `AppSpec::poll` and `Tx::wake_after`. There is no persistence in v1: the current color lives while
 the app runs.
 
 ## Screen picking
 
-The global shortcut starts a screen pick directly, as does **Pick from screen** or
-`pick-me --pick`. The panel hides, and once the compositor has processed the hide a worker
+The pick shortcut starts a screen pick directly, as does **Pick from screen** or
+`pick-me --pick`. The panel shortcut opens the panel directly without starting the eyedropper
+(cancelling a pick in progress), and pressing it again closes the panel. The panel hides, and once the compositor has processed the hide a worker
 captures the primary display and decodes it to RGBA; when the pick starts from the open panel
 the worker pauses briefly first, so a post-hide frame has presented and the panel is not frozen
 into the screenshot. The eyedropper overlay then shows the
 frozen frame. A pick cancelled while its capture is still running drops that capture instead
 of showing it late.
 
-- Pointer moves drive a crosshair, a magnifier loupe (a cropped `pixels_wrap`) and a live hex chip.
+- Pointer moves drive a crosshair, a magnifier loupe (a cropped `pixels_wrap`) and a live color
+  chip showing the default copy format (`RGB (...)` / `HSL (...)` label included).
 - A click samples the RGBA buffer, copies the picked HEX to the clipboard, hides the overlay and
   opens the panel with that color.
 - Pressing the shortcut again cancels a pick in progress, and so does Escape — both close the
   picker entirely, with the panel staying hidden. The **Cancel** button returns to the panel
   without changing the color or touching the clipboard.
-- A capture that cannot start or fails reopens the panel with a short inline notice; the real error
-  goes to stderr.
+- A capture that cannot start or fails reopens the panel with a short inline notice below the
+  pick button; the card grows by one row when a notice is present so the message stays inside
+  it. The real error goes to stderr.
 
 ### Capture backends
 
