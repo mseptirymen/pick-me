@@ -249,7 +249,10 @@ impl Panel {
         if let Some(shell) = &self.shell_handle {
             let settings = self.settings.clone();
             let settings_error = self.settings_error.clone();
-            shell.update(move |shell, tx| shell.sync_settings(tx, settings, settings_error));
+            shell.update(move |shell, tx| {
+                shell.sync_settings(tx, settings, settings_error);
+                shell.start_update_check(false);
+            });
             shell.open();
         }
     }
@@ -677,6 +680,14 @@ fn panel_close_preview(panel: &mut Panel, _tx: &mut Tx) {
     panel.show_settings = false;
 }
 
+fn panel_check_updates(_panel: &mut Panel, _tx: &mut Tx) {}
+
+fn panel_open_update(_panel: &mut Panel, _tx: &mut Tx) {}
+
+fn panel_cancel_update(_panel: &mut Panel, _tx: &mut Tx) {}
+
+fn panel_install_update(_panel: &mut Panel, _tx: &mut Tx) {}
+
 fn panel_page(panel: &mut Panel, _tx: &mut Tx, page: crate::settings_dialog::Page) {
     panel.page = page;
 }
@@ -714,7 +725,13 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
             go: panel_page,
             record: panel_record_shortcut,
             access: panel_shortcut_recorder,
+            check_updates: panel_check_updates,
+            open_update: panel_open_update,
+            cancel_update: panel_cancel_update,
+            install_update: panel_install_update,
         };
+        let idle = crate::update::UpdateState::Idle;
+        let update = crate::settings_dialog::UpdateView { state: &idle, modal: false };
         let shortcut = crate::settings_dialog::ShortcutView {
             page: panel.page,
             pick: crate::settings_dialog::ShortcutRow {
@@ -736,6 +753,7 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
             panel.settings.clone(),
             &panel.settings_error,
             panel.open_menu,
+            update,
             shortcut,
             host,
         );

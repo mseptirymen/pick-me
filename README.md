@@ -11,6 +11,9 @@ anywhere on screen.
   or system appearance, the default
   copy format (also shown in the panel preview and eyedropper chip), launch on startup, and the
   pick and panel shortcuts — saved as you change them
+- In-app updates from the settings footer: checks the latest GitHub release when settings open
+  (or from the refresh icon), shows the version, date, and release notes in a modal, and
+  restarts into the new version only after you confirm and the download passes its checksum check
 - Single instance: later launches drive the running app over a Unix socket
 
 ## Install
@@ -42,5 +45,8 @@ pixel, its hex goes to the clipboard, and the picker opens with that color. **Ct
 the picker. The tray icon opens the picker directly too. Both shortcuts can be changed on the
 settings window's Shortcuts page.
 
-To update, run the same command again — it fetches the latest release and replaces the binary in
-place. If it is already running, quit it from the tray and start it once more.
+To update, open Settings and use the refresh icon in the footer to check for a new release. When
+one is available, choose **Update to x.y.z**, review the version, date, and changes in the modal,
+and choose **Update now**: Pick Me downloads the release, verifies it against `SHA256SUMS`,
+replaces the binary in place, and restarts itself. Nothing is downloaded or installed until you
+choose **Update now**. Running the install command again still updates a fresh or manual install.

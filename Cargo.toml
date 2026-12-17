@@ -13,7 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "239089f70247cf44a4584ecb5eb97136190e07d0" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "239089f70247cf44a4584ecb5eb97136190e07d0", default-features = false }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "239089f70247cf44a4584ecb5eb97136190e07d0", default-features = false, features = ["markdown"] }
 xkbcommon = "0.9"
 wayland-client = "0.31"
 wayland-scanner = "0.31"

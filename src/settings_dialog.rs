@@ -11,8 +11,8 @@ use rune::{
     spacer, text,
 };
 use rune_kit::{
-    BySize, Kit, Select, SelectAppearance, ShortcutRecorder, ShortcutRecorderState, Switch,
-    SwitchMetrics,
+    BySize, Kit, Markdown, Select, SelectAppearance, ShortcutRecorder, ShortcutRecorderState,
+    Switch, SwitchMetrics,
 };
 
 
@@ -20,6 +20,7 @@ use crate::{Shell, shell_page, shell_record_shortcut, shell_shortcut_recorder};
 use crate::picker::{CopyKind, apply_launch_on_startup, persist_settings};
 use crate::shortcut::Action;
 use crate::settings::{Settings, ThemeMode};
+use crate::update::{Release, UpdateState};
 
 /// The settings window's size: a sidebar plus the General pane.
 pub const DIALOG_SIZE: (f32, f32) = (648.0, 420.0);
@@ -70,6 +71,12 @@ static CLOSE_ICON: Icon = Icon {
     body: r#"<path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
 
+static REFRESH_ICON: Icon = Icon {
+    name: "settings-refresh",
+    view: 24.0,
+    body: r#"<path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
 /// Which settings page the window shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Page {
@@ -103,6 +110,13 @@ pub(crate) struct ShortcutView<'a> {
     pub(crate) linked: bool,
 }
 
+/// What the footer's update controls need from the window's state.
+#[derive(Clone, Copy)]
+pub(crate) struct UpdateView<'a> {
+    pub(crate) state: &'a UpdateState,
+    pub(crate) modal: bool,
+}
+
 /// The window's callbacks, grouped so the page functions stay readable.
 pub(crate) struct Host<S> {
     pub(crate) apply: fn(&mut S, &mut Tx, SegmentAction),
@@ -113,6 +127,10 @@ pub(crate) struct Host<S> {
     pub(crate) go: fn(&mut S, &mut Tx, Page),
     pub(crate) record: fn(&mut S, Action, Option<&Shortcut>, &mut Tx) -> Result<(), ShortcutError>,
     pub(crate) access: fn(&mut S, Action) -> &mut ShortcutRecorderState,
+    pub(crate) check_updates: fn(&mut S, &mut Tx),
+    pub(crate) open_update: fn(&mut S, &mut Tx),
+    pub(crate) cancel_update: fn(&mut S, &mut Tx),
+    pub(crate) install_update: fn(&mut S, &mut Tx),
 }
 
 // fn pointers are Copy whatever the state type is, so the host is too.
@@ -212,10 +230,35 @@ fn shell_close_menu(shell: &mut Shell) {
     shell.open_menu = None;
 }
 
+fn shell_check_updates(shell: &mut Shell, tx: &mut Tx) {
+    shell.start_update_check(true);
+    tx.instant();
+}
+
+fn shell_open_update(shell: &mut Shell, tx: &mut Tx) {
+    shell.open_update_modal();
+    tx.instant();
+}
+
+fn shell_cancel_update(shell: &mut Shell, tx: &mut Tx) {
+    shell.cancel_update_modal();
+    tx.instant();
+}
+
+fn shell_install_update(shell: &mut Shell, tx: &mut Tx) {
+    shell.confirm_update();
+    tx.instant();
+}
+
 pub fn on_key(shell: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
     match event.key {
         Key::Escape => {
-            shell_close(shell, tx);
+            if shell.update_modal && shell.update_state.release().is_some() {
+                shell.cancel_update_modal();
+                tx.instant();
+            } else {
+                shell_close(shell, tx);
+            }
             true
         }
         _ => false,
@@ -224,6 +267,9 @@ pub fn on_key(shell: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// Every close route (the window's ×, Done, Escape) lands here: return to the picker.
 pub fn on_close(shell: &mut Shell, _tx: &mut Tx) {
+    if shell.update_modal && !shell.update_state.is_installing() {
+        shell.cancel_update_modal();
+    }
     for action in Action::ALL {
         shell.shortcut_mut(action).recorder.cancel();
     }
@@ -246,6 +292,10 @@ pub fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
         go: shell_page,
         record: shell_record_shortcut,
         access: shell_shortcut_recorder,
+        check_updates: shell_check_updates,
+        open_update: shell_open_update,
+        cancel_update: shell_cancel_update,
+        install_update: shell_install_update,
     };
     let shortcut = ShortcutView {
         page: shell.page,
@@ -261,7 +311,8 @@ pub fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
         },
         linked: shell.shortcuts.is_some(),
     };
-    root(cx, tok::theme(dark), dark, shell.settings.clone(), &shell.settings_error, shell.open_menu, shortcut, host)
+    let update = UpdateView { state: &shell.update_state, modal: shell.update_modal };
+    root(cx, tok::theme(dark), dark, shell.settings.clone(), &shell.settings_error, shell.open_menu, update, shortcut, host)
 }
 
 /// The launch-on-startup switch: rune-kit's compact switch, rounded by the kit's metrics.
@@ -583,10 +634,19 @@ fn dialog_header<S: 'static>(theme: tok::Theme, title: &str, close: fn(&mut S, &
 }
 
 fn close_button<S: 'static>(theme: tok::Theme, close: fn(&mut S, &mut Tx)) -> El {
+    close_button_named(theme, "settings-close", "Close settings", close)
+}
+
+fn close_button_named<S: 'static>(
+    theme: tok::Theme,
+    key: &'static str,
+    label: &'static str,
+    close: fn(&mut S, &mut Tx),
+) -> El {
     row()
-        .key("settings-close")
+        .key(key)
         .role("button")
-        .label("Close settings")
+        .label(label)
         .focusable(true)
         .size(26.0, 26.0)
         .center()
@@ -596,9 +656,85 @@ fn close_button<S: 'static>(theme: tok::Theme, close: fn(&mut S, &mut Tx)) -> El
         .child(icon(&CLOSE_ICON, 15.0).color(theme.text_secondary))
 }
 
-/// The window footer: a save error at the left when there is one (and, in the narrow
-/// layout, the version). Closing is the header's × or Escape — no Done button.
-fn dialog_footer(theme: tok::Theme, settings_error: &Option<String>, show_version: bool) -> El {
+fn update_check_button<S: 'static>(theme: tok::Theme, state: &UpdateState, host: Host<S>) -> El {
+    let checking = matches!(state, UpdateState::Checking { .. });
+    let glyph = icon(&REFRESH_ICON, 13.0).color(theme.text_secondary);
+    let glyph = if checking { glyph.looping(rune::LoopSpec::rotation(0.9)) } else { glyph };
+    row()
+        .key("update-check")
+        .role("button")
+        .label("Check for updates")
+        .focusable(true)
+        .disabled(state.is_busy())
+        .size(20.0, 20.0)
+        .center()
+        .radius(5.0)
+        .hover(theme.hover)
+        .on_press_tx(move |state: &mut S, tx: &mut Tx| (host.check_updates)(state, tx))
+        .child(glyph)
+}
+
+fn update_action_button<S: 'static>(key: &'static str, label: String, theme: tok::Theme, on_press: fn(&mut S, &mut Tx)) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .focusable(true)
+        .h(24.0)
+        .px(9.0)
+        .center()
+        .radius(6.0)
+        .fill(theme.control_track)
+        .hover(theme.hover)
+        .on_press_tx(move |state: &mut S, tx: &mut Tx| on_press(state, tx))
+        .child(text(label).font(type_::LABEL).color(theme.text))
+}
+
+fn update_progress_text(state: &UpdateState) -> String {
+    match state {
+        UpdateState::Downloading(release) => format!("Downloading {}…", release.version),
+        UpdateState::Installing(_) => "Installing…".to_owned(),
+        UpdateState::Restarting(_) => "Restarting…".to_owned(),
+        _ => String::new(),
+    }
+}
+
+fn update_footer_lines<S: 'static>(theme: tok::Theme, update: &UpdateView<'_>, host: Host<S>) -> Vec<El> {
+    let mut lines = Vec::new();
+    match update.state {
+        UpdateState::UpToDate => lines.push(
+            text("Up to date".to_owned())
+                .key("update-status")
+                .font(type_::LABEL)
+                .color(theme.text_secondary),
+        ),
+        UpdateState::Available(release) => lines.push(update_action_button(
+            "update-available",
+            format!("Update to {}", release.version),
+            theme,
+            host.open_update,
+        )),
+        UpdateState::Failed { message, manual: true, release: None } => lines.push(
+            text(message.clone())
+                .key("update-status")
+                .font(type_::LABEL)
+                .color(rune::oklch(0.68, 0.2, 25.0))
+                .wrap(),
+        ),
+        UpdateState::Downloading(_) | UpdateState::Installing(_) | UpdateState::Restarting(_) => lines.push(
+            text(update_progress_text(update.state))
+                .key("update-status")
+                .font(type_::LABEL)
+                .color(theme.text_secondary),
+        ),
+        _ => {}
+    }
+    lines
+}
+
+/// The window footer: a save error at the left when there is one. Closing is the header's ×
+/// or Escape — no Done button.
+fn dialog_footer(_theme: tok::Theme, settings_error: &Option<String>) -> El {
     match settings_error {
         Some(error) => row().child(
             text(error.clone())
@@ -607,15 +743,160 @@ fn dialog_footer(theme: tok::Theme, settings_error: &Option<String>, show_versio
                 .wrap()
                 .grow(1.0),
         ),
-        None if show_version => row().child(
-            text(format!("Pick Me {}", env!("CARGO_PKG_VERSION")))
-                .key("settings-footer")
-                .font(type_::LABEL)
-                .color(theme.text_secondary.alpha(0.8))
-                .grow(1.0),
-        ),
         None => el(),
     }
+}
+
+/// The narrow layout's footer: the version/update controls and any update action or message.
+fn narrow_footer<S: 'static>(
+    theme: tok::Theme,
+    settings_error: &Option<String>,
+    update: UpdateView<'_>,
+    host: Host<S>,
+) -> El {
+    if let Some(error) = settings_error {
+        return row().child(
+            text(error.clone())
+                .font(type_::LABEL)
+                .color(rune::oklch(0.68, 0.2, 25.0))
+                .wrap()
+                .grow(1.0),
+        );
+    }
+    let mut footer = col().gap(4.0).child(
+        row()
+            .gap(6.0)
+            .center_y()
+            .child(
+                text(format!("Pick Me {}", env!("PICK_ME_VERSION")))
+                    .key("settings-footer")
+                    .font(type_::LABEL)
+                    .color(theme.text_secondary.alpha(0.8))
+                    .grow(1.0),
+            )
+            .child(update_check_button(theme, update.state, host)),
+    );
+    for line in update_footer_lines(theme, &update, host) {
+        footer = footer.child(line);
+    }
+    footer
+}
+
+fn dialog_button<S: 'static>(
+    key: &'static str,
+    label: &'static str,
+    primary: bool,
+    theme: tok::Theme,
+    on_press: fn(&mut S, &mut Tx),
+) -> El {
+    let fill = if primary { theme.text } else { theme.control_track };
+    let color = if primary { theme.card } else { theme.text };
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .h(28.0)
+        .px(12.0)
+        .center()
+        .radius(7.0)
+        .fill(fill)
+        .hover(theme.hover)
+        .on_press_tx(move |state: &mut S, tx: &mut Tx| on_press(state, tx))
+        .child(text(label.to_owned()).font(type_::LABEL).color(color))
+}
+
+fn release_of(state: &UpdateState) -> Option<&Release> {
+    state.release()
+}
+
+fn update_modal_footer<S: 'static>(theme: tok::Theme, state: &UpdateState, host: Host<S>) -> El {
+    if state.is_installing() {
+        return row().child(
+            text(update_progress_text(state))
+                .key("update-progress")
+                .font(type_::LABEL)
+                .color(theme.text_secondary),
+        );
+    }
+    let mut footer = col().gap(8.0);
+    if let UpdateState::Failed { message, .. } = state {
+        footer = footer.child(
+            text(message.clone())
+                .key("update-error")
+                .font(type_::LABEL)
+                .color(rune::oklch(0.68, 0.2, 25.0))
+                .wrap(),
+        );
+    }
+    footer.child(
+        row()
+            .gap(8.0)
+            .child(spacer())
+            .child(dialog_button("update-cancel", "Cancel", false, theme, host.cancel_update))
+            .child(dialog_button("update-install", "Update now", true, theme, host.install_update)),
+    )
+}
+
+fn update_modal<S: 'static>(kit: &Kit, theme: tok::Theme, update: &UpdateView<'_>, host: Host<S>) -> El {
+    let Some(release) = release_of(update.state) else { return el() };
+    let close = if update.state.is_installing() {
+        el()
+    } else {
+        close_button_named(theme, "update-close", "Back to settings", host.cancel_update)
+    };
+    col()
+        .key("update-modal")
+        .w_full()
+        .h_full()
+        .fill(theme.card)
+        .padding(20.0)
+        .gap(16.0)
+        .child(
+            row()
+                .h(26.0)
+                .center_y()
+                .child(text("Update Pick Me".to_owned()).font(type_::TITLE).color(theme.text))
+                .child(spacer())
+                .child(close),
+        )
+        .child(el().h(1.0).w_full().fill(theme.separator))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(
+                    text(format!("Pick Me {}", release.version))
+                        .key("update-version")
+                        .font(type_::BODY)
+                        .color(theme.text),
+                )
+                .child(
+                    text(format!("Released {}", release.date))
+                        .key("update-date")
+                        .font(type_::LABEL)
+                        .color(theme.text_secondary),
+                ),
+        )
+        .child(
+            col()
+                .key("update-notes-card")
+                .grow(1.0)
+                .min_h(0.0)
+                .fill(theme.bg)
+                .border(1.0, theme.separator)
+                .radius(10.0)
+                .padding(12.0)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .scroll(rune::ScrollSpec::default())
+                        .child(Markdown::new(release.notes.clone()).build(kit)),
+                ),
+        )
+        .child(update_modal_footer(theme, update.state, host))
 }
 
 /// A sidebar row: a page's icon and name, highlighted while it is the page shown.
@@ -654,8 +935,9 @@ fn page_chip<S: 'static>(key: &'static str, label: &'static str, selected: bool,
         .child(text(label).font(type_::LABEL).color(if selected { theme.text } else { theme.text_secondary }))
 }
 
-/// The navigation sidebar: General and Shortcuts, with the app version pinned at the bottom.
-fn sidebar<S: 'static>(theme: tok::Theme, host: Host<S>, page: Page) -> El {
+/// The navigation sidebar: General and Shortcuts, with the app version and update controls
+/// pinned at the bottom.
+fn sidebar<S: 'static>(theme: tok::Theme, update: UpdateView<'_>, host: Host<S>, page: Page) -> El {
     col()
         .key("settings-sidebar")
         .w(SIDEBAR_WIDTH)
@@ -668,14 +950,25 @@ fn sidebar<S: 'static>(theme: tok::Theme, host: Host<S>, page: Page) -> El {
         .child(spacer())
         .child(
             col()
-                .gap(2.0)
-                .child(text("Pick Me").key("app-name").font(type_::BODY).color(theme.text))
+                .gap(4.0)
                 .child(
-                    text(format!("v{}", env!("CARGO_PKG_VERSION")))
-                        .key("version-label")
-                        .font(type_::LABEL)
-                        .color(theme.text_secondary.alpha(0.8)),
-                ),
+                    col()
+                        .gap(2.0)
+                        .child(text("Pick Me").key("app-name").font(type_::BODY).color(theme.text))
+                        .child(
+                            row()
+                                .gap(4.0)
+                                .center_y()
+                                .child(
+                                    text(format!("v{}", env!("PICK_ME_VERSION")))
+                                        .key("version-label")
+                                        .font(type_::LABEL)
+                                        .color(theme.text_secondary.alpha(0.8)),
+                                )
+                                .child(update_check_button(theme, update.state, host)),
+                        ),
+                )
+                .children(update_footer_lines(theme, &update, host)),
         )
 }
 
@@ -687,6 +980,7 @@ fn two_pane<S: 'static>(
     settings: Settings,
     settings_error: &Option<String>,
     open_menu: Option<MenuKind>,
+    update: UpdateView<'_>,
     shortcut: &ShortcutView<'_>,
     host: Host<S>,
 ) -> El {
@@ -695,7 +989,7 @@ fn two_pane<S: 'static>(
         .w_full()
         .h_full()
         .fill(theme.card)
-        .child(sidebar(theme, host, shortcut.page))
+        .child(sidebar(theme, update, host, shortcut.page))
         .child(el().w(1.0).h_full().fill(theme.separator))
         .child(
             col()
@@ -706,7 +1000,7 @@ fn two_pane<S: 'static>(
                 .child(dialog_header(theme, shortcut.page.title(), host.close))
                 .child(el().h(1.0).w_full().fill(theme.separator))
                 .child(page_body(shortcut.page, kit, layer, theme, settings, open_menu, shortcut, host, true, 0.0))
-                .child(dialog_footer(theme, settings_error, false)),
+                .child(dialog_footer(theme, settings_error)),
         )
         .on_background_press_tx(swallow::<S>)
 }
@@ -722,12 +1016,13 @@ fn centered<S: 'static>(
     settings: Settings,
     settings_error: &Option<String>,
     open_menu: Option<MenuKind>,
+    update: UpdateView<'_>,
     shortcut: &ShortcutView<'_>,
     host: Host<S>,
 ) -> El {
     let (window_width, window_height) = cx.window_size();
     let card_width = DIALOG_SIZE.0.min(window_width).min(400.0);
-    let card_height = 384.0f32.min(window_height);
+    let card_height = DIALOG_SIZE.1.min(window_height);
     let x = ((window_width - card_width) * 0.5).max(0.0);
     let y = ((window_height - card_height) * 0.5).max(0.0);
 
@@ -754,7 +1049,7 @@ fn centered<S: 'static>(
                 .child(close_button(theme, host.close)),
         )
         .child(page_body(shortcut.page, kit, layer, theme, settings, open_menu, shortcut, host, false, card_width - 40.0))
-        .child(dialog_footer(theme, settings_error, true))
+        .child(narrow_footer(theme, settings_error, update, host))
         .on_background_press_tx(swallow::<S>);
 
     el()
@@ -775,6 +1070,7 @@ pub(crate) fn root<S: 'static>(
     settings: Settings,
     settings_error: &Option<String>,
     open_menu: Option<MenuKind>,
+    update: UpdateView<'_>,
     shortcut: ShortcutView<'_>,
     host: Host<S>,
 ) -> El {
@@ -792,10 +1088,12 @@ pub(crate) fn root<S: 'static>(
         ..SwitchMetrics::NS_SWITCH
     });
     let mut layer: Vec<El> = Vec::new();
-    let base = if cx.window_size().0 >= TWO_PANE_WIDTH {
-        two_pane(&kit, &mut layer, theme, settings, settings_error, open_menu, &shortcut, host)
+    let base = if update.modal && release_of(update.state).is_some() {
+        update_modal(&kit, theme, &update, host)
+    } else if cx.window_size().0 >= TWO_PANE_WIDTH {
+        two_pane(&kit, &mut layer, theme, settings, settings_error, open_menu, update, &shortcut, host)
     } else {
-        centered(cx, &kit, &mut layer, theme, dark, settings, settings_error, open_menu, &shortcut, host)
+        centered(cx, &kit, &mut layer, theme, dark, settings, settings_error, open_menu, update, &shortcut, host)
     };
     // Kit menus mount above the page, as Hex's layer does.
     let mut root = el().w_full().h_full().child(base);
@@ -1150,5 +1448,224 @@ mod tests {
         let mut runtime = Runtime::new(Shell::default(), view, DIALOG_SIZE, Env::new(true, 2.0));
         runtime.update(|shell, tx| on_close(shell, tx));
         assert!(runtime.state.done, "on_close runs for every close route");
+    }
+
+    fn update_release() -> crate::update::Release {
+        crate::update::Release { version: "0.4.0".into(), date: "Dec 17, 2026".into(), notes: "## New\n- Faster".into() }
+    }
+
+    #[test]
+    fn the_sidebar_footer_has_a_version_and_check_button_that_checks_manually() {
+        let mut runtime = shell_runtime();
+        runtime.frame(0.0);
+        assert!(runtime.presented("version-label").is_some());
+        click(&mut runtime, "update-check");
+        runtime.frame(0.0);
+        assert!(
+            matches!(runtime.state.update_state, crate::update::UpdateState::Failed { manual: true, release: None, .. }),
+            "without a worker it surfaces an error instead of hanging"
+        );
+    }
+
+    #[test]
+    fn an_available_update_shows_an_update_action_in_the_sidebar_footer() {
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| shell.update_state = crate::update::UpdateState::Available(update_release()));
+        runtime.frame(0.0);
+        let action = rect(&runtime, "update-available");
+        let version = rect(&runtime, "version-label");
+        assert!(action[1] >= version[1] + version[3], "the action sits under the version");
+        click(&mut runtime, "update-available");
+        runtime.frame(0.0);
+        assert!(runtime.state.update_modal, "clicking Update opens the modal in the next task");
+    }
+
+    #[test]
+    fn the_sidebar_shows_manual_check_outcomes_and_errors() {
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| shell.update_state = crate::update::UpdateState::UpToDate);
+        runtime.frame(0.0);
+        assert!(runtime.presented("update-status").is_some(), "Up to date is shown");
+        runtime.update(|shell, _| {
+            shell.update_state = crate::update::UpdateState::Failed {
+                message: "Could not check for updates.".into(),
+                manual: true,
+                release: None,
+            }
+        });
+        runtime.frame(0.0);
+        assert!(runtime.presented("update-status").is_some(), "manual failure is shown");
+    }
+
+    #[test]
+    fn the_narrow_footer_keeps_update_controls_inside_the_card() {
+        let mut runtime = Runtime::new(Shell::default(), view, (500.0, 440.0), Env::new(true, 2.0));
+        runtime.update(|shell, _| shell.update_state = crate::update::UpdateState::Available(update_release()));
+        runtime.frame(0.0);
+        let [_, card_y, _, card_h] = rect(&runtime, "settings-dialog");
+        let [_, action_y, _, action_h] = rect(&runtime, "update-available");
+        assert!(action_y + action_h <= card_y + card_h, "the action stays inside the card");
+        click(&mut runtime, "update-available");
+        runtime.frame(0.0);
+        assert!(runtime.state.update_modal);
+    }
+
+    #[test]
+    fn clicking_update_opens_the_modal_with_version_date_changelog_and_actions() {
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| shell.update_state = crate::update::UpdateState::Available(update_release()));
+        runtime.frame(0.0);
+        click(&mut runtime, "update-available");
+        runtime.frame(0.0);
+        assert!(runtime.state.update_modal);
+        assert!(runtime.presented("update-modal").is_some());
+        assert!(runtime.presented("update-version").is_some());
+        assert!(runtime.presented("update-date").is_some());
+        assert!(runtime.presented("update-notes-card").is_some());
+        assert!(runtime.presented("update-install").is_some());
+        assert!(runtime.presented("update-cancel").is_some());
+        assert!(runtime.presented("update-close").is_some());
+        assert!(runtime.presented("settings-window").is_none(), "the settings pane is swapped out");
+    }
+
+    #[test]
+    fn cancelling_the_modal_returns_to_the_settings_panel() {
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| {
+            shell.update_state = crate::update::UpdateState::Available(update_release());
+            shell.update_modal = true;
+        });
+        runtime.frame(0.0);
+        click(&mut runtime, "update-cancel");
+        runtime.frame(0.0);
+        assert!(!runtime.state.update_modal);
+        assert!(runtime.presented("settings-window").is_some());
+        assert!(runtime.presented("update-modal").is_none());
+    }
+
+    #[test]
+    fn update_now_without_a_worker_reports_an_error_instead_of_hanging() {
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| {
+            shell.update_state = crate::update::UpdateState::Available(update_release());
+            shell.update_modal = true;
+        });
+        runtime.frame(0.0);
+        click(&mut runtime, "update-install");
+        runtime.frame(0.0);
+        assert!(matches!(
+            &runtime.state.update_state,
+            crate::update::UpdateState::Failed { release: Some(_), manual: true, .. }
+        ));
+        assert!(runtime.presented("update-error").is_some());
+    }
+
+    #[test]
+    fn an_installing_modal_shows_progress_instead_of_actions() {
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| {
+            shell.update_state = crate::update::UpdateState::Downloading(update_release());
+            shell.update_modal = true;
+        });
+        runtime.frame(0.0);
+        assert!(runtime.presented("update-progress").is_some());
+        assert!(runtime.presented("update-install").is_none());
+        assert!(runtime.presented("update-cancel").is_none());
+        assert!(runtime.presented("update-close").is_none());
+    }
+
+    #[test]
+    fn a_failed_install_shows_the_error_and_retry_actions_in_the_modal() {
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| {
+            shell.update_state = crate::update::UpdateState::Failed {
+                message: "The update download failed its checksum check.".into(),
+                manual: true,
+                release: Some(update_release()),
+            };
+            shell.update_modal = true;
+        });
+        runtime.frame(0.0);
+        assert!(runtime.presented("update-error").is_some());
+        assert!(runtime.presented("update-install").is_some());
+        assert!(runtime.presented("update-cancel").is_some());
+    }
+
+    #[test]
+    fn escape_cancels_the_modal_to_settings_and_never_cancels_an_install() {
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| {
+            shell.update_state = crate::update::UpdateState::Available(update_release());
+            shell.update_modal = true;
+        });
+        runtime.frame(0.0);
+        runtime.key(escape_event());
+        runtime.frame(0.0);
+        assert!(!runtime.state.update_modal, "Escape returns to the settings panel");
+        assert!(!runtime.state.done, "the window stays open");
+
+        runtime.update(|shell, _| {
+            shell.update_state = crate::update::UpdateState::Installing(update_release());
+            shell.update_modal = true;
+        });
+        runtime.frame(0.0);
+        runtime.key(escape_event());
+        runtime.frame(0.0);
+        assert!(runtime.state.update_modal, "install cannot be cancelled by Escape");
+        assert!(!runtime.state.done);
+    }
+
+    #[test]
+    fn an_install_failure_after_closing_settings_survives_reopen() {
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| {
+            shell.update_state = crate::update::UpdateState::Installing(update_release());
+            shell.update_modal = true;
+        });
+        runtime.update(|shell, tx| on_close(shell, tx));
+        assert!(runtime.state.update_modal, "the busy modal survives close");
+        let generation = runtime.state.update_generation;
+        runtime.update(|shell, _| shell.on_install_failed(generation, update_release(), "checksum mismatch".into()));
+        assert!(matches!(runtime.state.update_state, crate::update::UpdateState::Failed { release: Some(_), manual: true, .. }));
+        runtime.update(|shell, _| shell.start_update_check(false));
+        assert!(
+            matches!(runtime.state.update_state, crate::update::UpdateState::Failed { release: Some(_), .. }),
+            "the automatic check on reopen must not replace the install failure"
+        );
+        assert!(runtime.state.update_modal, "the modal is still there for the reopened window");
+    }
+
+    #[test]
+    fn escape_closes_settings_when_the_modal_has_no_release() {
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| {
+            shell.update_state = crate::update::UpdateState::Idle;
+            shell.update_modal = true;
+        });
+        runtime.frame(0.0);
+        runtime.key(escape_event());
+        runtime.frame(0.0);
+        assert!(runtime.state.done, "no modal is drawn, so Escape closes the window");
+    }
+
+    #[test]
+    fn closing_the_settings_window_while_idle_clears_the_modal_but_keeps_a_busy_install() {
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| {
+            shell.update_state = crate::update::UpdateState::Available(update_release());
+            shell.update_modal = true;
+        });
+        runtime.update(|shell, tx| on_close(shell, tx));
+        assert!(!runtime.state.update_modal);
+        assert!(runtime.state.done);
+
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| {
+            shell.update_state = crate::update::UpdateState::Installing(update_release());
+            shell.update_modal = true;
+            shell.done = false;
+        });
+        runtime.update(|shell, tx| on_close(shell, tx));
+        assert!(runtime.state.update_modal, "a running install stays in progress");
     }
 }

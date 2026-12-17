@@ -65,6 +65,36 @@ starts the eyedropper. While either recorder listens on the Shortcuts page, both
 are released so the chord reaches the recorder. `--toggle` shares the pick path; `--open` opens
 the panel directly (as the tray icon does).
 
+## Updates
+
+`src/update.rs` owns release checking and installation. The settings window's sidebar/footer (and
+the narrow card footer) shows the version and a refresh button; opening settings checks GitHub
+read-only, and an update is installed only after the user clicks **Update** and then **Update now**
+in the modal (version, date, Markdown release notes in a nested card). After a successful install
+the worker spawns the known executable path with no arguments and `PICK_ME_RESTART_AFTER=<old
+pid>` in the environment, then quits; the new process waits for `/proc/<old pid>` to disappear so
+the single-instance socket and overlays are released, and starts bare in the tray. Do not use
+`Tx::relaunch` here: after the rename it resolves `/proc/self/exe` to the deleted old inode. An
+install failure that happens while settings is closed keeps its modal state so reopening settings
+shows the error, and the automatic check on open does not replace it.
+
+Safety rules: no shell (`curl` and `tar` run with fixed argv via `Command`); `tag_name` must be
+plain `MAJOR.MINOR.PATCH`; asset names are built from the validated version plus a hardcoded
+target triple; curl is HTTPS-only with timeouts and a size limit; `SHA256SUMS` is parsed and
+SHA-256 verified in Rust (exact filename line, fail closed); archive entries are allowlisted
+(`<stem>/`, `<stem>/pick-me`, `<stem>/LICENSE`) with links/devices rejected and the extracted
+binary checked as a regular file inside a private temp dir; the new binary is staged, then the
+desktop entry is refreshed, then the binary is renamed into place, all without root. A read-only
+install directory fails before touching the desktop entry, with the old binary intact. Release signing is a planned follow-up. `rune-kit`'s `markdown` feature is enabled
+for the modal notes.
+
+For manual testing without a GitHub release, debug builds honor `PICK_ME_MOCK_UPDATE_DIR`:
+`SystemTools` reads `latest.json` and copies the named asset and `SHA256SUMS` from that directory
+instead of calling `curl`; the rest of the update path runs for real. `scripts/mock-update.sh`
+builds the current debug binary and a `0.4.0` fixture binary (`PICK_ME_VERSION_OVERRIDE`, debug
+profile only, wired through `build.rs`), packages a tarball/checksums/`latest.json`, and prints the
+command to run the old binary against the feed.
+
 ## Releases
 
 Distribution is Linux-only, through GitHub releases. The tag push is the release event: bump
