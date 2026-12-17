@@ -647,19 +647,22 @@ fn close_button<S: 'static>(theme: tok::Theme, close: fn(&mut S, &mut Tx)) -> El
         .child(icon(&CLOSE_ICON, 15.0).color(theme.text_secondary))
 }
 
-fn update_check_button<S: 'static>(theme: tok::Theme, busy: bool, host: Host<S>) -> El {
+fn update_check_button<S: 'static>(theme: tok::Theme, state: &UpdateState, host: Host<S>) -> El {
+    let checking = matches!(state, UpdateState::Checking { .. });
+    let glyph = icon(&REFRESH_ICON, 13.0).color(theme.text_secondary);
+    let glyph = if checking { glyph.looping(rune::LoopSpec::rotation(0.9)) } else { glyph };
     row()
         .key("update-check")
         .role("button")
         .label("Check for updates")
         .focusable(true)
-        .disabled(busy)
+        .disabled(state.is_busy())
         .size(20.0, 20.0)
         .center()
         .radius(5.0)
         .hover(theme.hover)
         .on_press_tx(move |state: &mut S, tx: &mut Tx| (host.check_updates)(state, tx))
-        .child(icon(&REFRESH_ICON, 13.0).color(theme.text_secondary))
+        .child(glyph)
 }
 
 fn update_action_button<S: 'static>(key: &'static str, label: String, theme: tok::Theme, on_press: fn(&mut S, &mut Tx)) -> El {
@@ -690,12 +693,6 @@ fn update_progress_text(state: &UpdateState) -> String {
 fn update_footer_lines<S: 'static>(theme: tok::Theme, update: &UpdateView<'_>, host: Host<S>) -> Vec<El> {
     let mut lines = Vec::new();
     match update.state {
-        UpdateState::Checking { .. } => lines.push(
-            text("Checking…".to_owned())
-                .key("update-status")
-                .font(type_::LABEL)
-                .color(theme.text_secondary),
-        ),
         UpdateState::UpToDate => lines.push(
             text("Up to date".to_owned())
                 .key("update-status")
@@ -768,7 +765,7 @@ fn narrow_footer<S: 'static>(
                     .color(theme.text_secondary.alpha(0.8))
                     .grow(1.0),
             )
-            .child(update_check_button(theme, update.state.is_busy(), host)),
+            .child(update_check_button(theme, update.state, host)),
     );
     for line in update_footer_lines(theme, &update, host) {
         footer = footer.child(line);
@@ -954,7 +951,7 @@ fn sidebar<S: 'static>(theme: tok::Theme, update: UpdateView<'_>, host: Host<S>,
                                         .font(type_::LABEL)
                                         .color(theme.text_secondary.alpha(0.8)),
                                 )
-                                .child(update_check_button(theme, update.state.is_busy(), host)),
+                                .child(update_check_button(theme, update.state, host)),
                         ),
                 )
                 .children(update_footer_lines(theme, &update, host)),
