@@ -49,14 +49,15 @@ pick-me --open     # show the panel
 pick-me --pick     # start the screen eyedropper
 ```
 
-These remain the manual fallbacks, but the app now owns its shortcut and is bound to
-`ctrl+alt+c` by default, changeable on the settings window's **Shortcuts** page
-(`shortcut=` in `settings.txt`). On Hyprland 0.57+ the app binds it through the compositor's
-client-managed hotkeys (`xx_hotkey_manager_v1`): the chord is committed by the app, a denied
-commit leaves the previous chord bound, and the binding is released when the app exits — so the
-shortcut does nothing while Pick Me is not running and no compositor configuration is written.
-A compositor bind that execs `pick-me --toggle` for the same chord would fire twice; remove it,
-and Hyprland's denial message then names the conflicting bind.
+These remain the manual fallbacks, but the app now owns its shortcuts and is bound to
+`ctrl+alt+c` (screen pick) and `ctrl+alt+p` (open the panel) by default, changeable on the
+settings window's **Shortcuts** page (`shortcut=` and `panel_shortcut=` in `settings.txt`). On
+Hyprland 0.57+ the app binds both through the compositor's client-managed hotkeys
+(`xx_hotkey_manager_v1`): each chord is committed by the app, a denied commit leaves the previous
+chord bound, and the bindings are released when the app exits — so the shortcuts do nothing while
+Pick Me is not running and no compositor configuration is written. A compositor bind that execs
+`pick-me --toggle` for the same chord would fire twice; remove it, and Hyprland's denial message
+then names the conflicting bind.
 
 Elsewhere the chord goes through rune's global shortcut: the GlobalShortcuts portal on Wayland
 desktops that honour it (which needs the bundled `packaging/dev.mich.pick-me.desktop` installed),
@@ -72,8 +73,9 @@ the app runs.
 
 ## Screen picking
 
-The global shortcut starts a screen pick directly, as does **Pick from screen** or
-`pick-me --pick`. The panel hides, and once the compositor has processed the hide a worker
+The pick shortcut starts a screen pick directly, as does **Pick from screen** or
+`pick-me --pick`. The panel shortcut opens the panel directly without starting the eyedropper
+(cancelling a pick in progress). The panel hides, and once the compositor has processed the hide a worker
 captures the primary display and decodes it to RGBA; when the pick starts from the open panel
 the worker pauses briefly first, so a post-hide frame has presented and the panel is not frozen
 into the screenshot. The eyedropper overlay then shows the

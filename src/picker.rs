@@ -101,8 +101,9 @@ pub struct Panel {
     pub open_menu: Option<MenuKind>,
     /// Which settings page the preview shows (live, the Shell owns this).
     pub page: crate::settings_dialog::Page,
-    /// The preview's recorder state (live, the Shell owns this).
+    /// The preview's recorder states (live, the Shell owns these).
     pub shortcut_recorder: rune_kit::ShortcutRecorderState,
+    pub panel_shortcut_recorder: rune_kit::ShortcutRecorderState,
     shell_handle: Option<AppHandle<Shell>>,
     /// The XDG config home settings and the autostart entry live under. Injected so tests
     /// never touch the real config.
@@ -140,7 +141,8 @@ impl Default for Panel {
             settings_error: None,
             open_menu: None,
             page: crate::settings_dialog::Page::default(),
-            shortcut_recorder: rune_kit::ShortcutRecorderState::new(settings.shortcut),
+            shortcut_recorder: rune_kit::ShortcutRecorderState::new(settings.shortcut.clone()),
+            panel_shortcut_recorder: rune_kit::ShortcutRecorderState::new(settings.panel_shortcut.clone()),
             shell_handle: None,
             config_home: crate::desktop::config_home(),
             visible: false,
@@ -166,6 +168,7 @@ impl Panel {
     pub fn with_settings(settings: Settings, config_home: PathBuf, command: Option<&'static str>) -> Self {
         Self {
             shortcut_recorder: rune_kit::ShortcutRecorderState::new(settings.shortcut.clone()),
+            panel_shortcut_recorder: rune_kit::ShortcutRecorderState::new(settings.panel_shortcut.clone()),
             settings,
             config_home,
             pending: command,
@@ -283,6 +286,12 @@ impl Panel {
         } else {
             self.start_eyedropper(tx);
         }
+    }
+
+    /// The panel shortcut: open the panel directly, cancelling a pick instead of starting
+    /// the eyedropper.
+    pub fn open(&mut self, tx: &mut Tx) {
+        self.show(tx);
     }
 
     /// Return from the eyedropper with its result (or `None` on cancel). A real pick copies
@@ -429,6 +438,12 @@ impl Panel {
     /// Apply the pick shortcut and save it. The controller has already bound it.
     pub fn set_shortcut(&mut self, chord: Option<rune::Shortcut>) {
         self.settings.shortcut = chord;
+        self.persist();
+    }
+
+    /// Apply the panel shortcut and save it. The controller has already bound it.
+    pub fn set_panel_shortcut(&mut self, chord: Option<rune::Shortcut>) {
+        self.settings.panel_shortcut = chord;
         self.persist();
     }
 
@@ -623,12 +638,23 @@ fn panel_page(panel: &mut Panel, _tx: &mut Tx, page: crate::settings_dialog::Pag
     panel.page = page;
 }
 
-fn panel_record_shortcut(_panel: &mut Panel, _chord: Option<&rune::Shortcut>, _tx: &mut Tx) -> Result<(), rune::ShortcutError> {
+fn panel_record_shortcut(
+    _panel: &mut Panel,
+    _action: crate::shortcut::Action,
+    _chord: Option<&rune::Shortcut>,
+    _tx: &mut Tx,
+) -> Result<(), rune::ShortcutError> {
     Ok(())
 }
 
-fn panel_shortcut_recorder(panel: &mut Panel) -> &mut rune_kit::ShortcutRecorderState {
-    &mut panel.shortcut_recorder
+fn panel_shortcut_recorder(
+    panel: &mut Panel,
+    action: crate::shortcut::Action,
+) -> &mut rune_kit::ShortcutRecorderState {
+    match action {
+        crate::shortcut::Action::Pick => &mut panel.shortcut_recorder,
+        crate::shortcut::Action::Panel => &mut panel.panel_shortcut_recorder,
+    }
 }
 
 pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
@@ -648,9 +674,16 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
         };
         let shortcut = crate::settings_dialog::ShortcutView {
             page: panel.page,
-            recorder: &panel.shortcut_recorder,
-            message: None,
-            pending: false,
+            pick: crate::settings_dialog::ShortcutRow {
+                recorder: &panel.shortcut_recorder,
+                message: None,
+                pending: false,
+            },
+            panel: crate::settings_dialog::ShortcutRow {
+                recorder: &panel.panel_shortcut_recorder,
+                message: None,
+                pending: false,
+            },
             linked: false,
         };
         return crate::settings_dialog::root(
@@ -989,6 +1022,29 @@ mod tests {
         // notice proves the shortcut went to the eyedropper rather than opening the picker.
         assert_eq!(runtime.state.notice.as_deref(), Some("No display to capture."));
         assert!(runtime.state.visible, "a failed pick surfaces the picker with the reason");
+    }
+
+    #[test]
+    fn opening_the_panel_from_the_panel_shortcut_does_not_start_the_eyedropper() {
+        let (_app, mut runtime) = runtime_with_overlays(state());
+        runtime.frame(0.0);
+        runtime.update(|panel, tx| panel.open(tx));
+        runtime.frame(0.0);
+        assert!(runtime.state.visible, "the panel opens");
+        assert!(!runtime.state.picking, "no screen pick starts");
+        assert_eq!(runtime.state.notice, None, "no capture failure is shown");
+    }
+
+    #[test]
+    fn opening_the_panel_while_picking_cancels_the_pick() {
+        let mut panel = state();
+        panel.picking = true;
+        let (_app, mut runtime) = runtime_with_overlays(panel);
+        runtime.frame(0.0);
+        runtime.update(|panel, tx| panel.open(tx));
+        runtime.frame(0.0);
+        assert!(!runtime.state.picking, "the pick in progress is cancelled");
+        assert!(runtime.state.visible, "the panel opens");
     }
 
     #[test]

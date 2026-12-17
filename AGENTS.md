@@ -39,26 +39,31 @@ too.
 
 ## Shortcut safety
 
-The shortcut is the app's own. On Hyprland it is bound through the compositor's
-`xx_hotkey_manager_v1` (client-managed hotkeys: the app commits the chord and the binding dies with
-its connection); elsewhere through rune's global shortcut (the portal on GNOME/KDE, a real grab on
-X11/macOS/Windows). The chord lives in `settings.txt` as `shortcut=` and is changed on the settings
-window's Shortcuts page. No compositor configuration is written, and the chord does nothing while
-the app is not running. A compositor bind that execs `pick-me --toggle` for the same chord fires
-twice now that the app owns it; remove it (Hyprland's denial message names the conflicting bind).
+The shortcuts are the app's own. On Hyprland they are bound through the compositor's
+`xx_hotkey_manager_v1` (client-managed hotkeys: the app commits each chord and the binding dies
+with its connection); elsewhere through rune's global shortcut (the portal on GNOME/KDE, a real
+grab on X11/macOS/Windows). The chords live in `settings.txt` as `shortcut=` (screen pick) and
+`panel_shortcut=` (open panel), changed on the settings window's Shortcuts page. No compositor
+configuration is written, and the chords do nothing while the app is not running. A compositor bind
+that execs `pick-me --toggle` for the same chord fires twice now that the app owns it; remove it
+(Hyprland's denial message names the conflicting bind).
 
-The default is `ctrl+alt+c` (Control+Option+C on macOS), a literal Control chord on both platforms
-rather than Cmd on macOS. Do not change the default to a Cmd/`mod` chord without checking macOS
-menu conflicts. A user-chosen chord is theirs; the recorder requires a non-latching modifier.
+The defaults are `ctrl+alt+c` for the screen pick and `ctrl+alt+p` for opening the panel
+(Control+Option+C and Control+Option+P on macOS), literal Control chords on both platforms rather
+than Cmd on macOS. Do not change either default to a Cmd/`mod` chord without checking macOS menu
+conflicts. A user-chosen chord is theirs; the recorder requires a non-latching modifier.
 
 The compositor matches a chord by keysym across every layout group, while Pick Me's chords are
 physical US positions. On a non-US layout a chord can therefore land on the key that produces that
 symbol, and a chord whose keysym no group produces stays bound without firing; the recorder accepts
 the chord, so document it rather than promising a physical key.
 
-The shortcut starts the screen eyedropper, not the panel: a click copies the picked HEX and opens the
-panel with that color, and a second press cancels a pick in progress. `--toggle` shares that path;
-`--open` is the way to open the panel directly (as the tray icon does).
+The pick shortcut starts the screen eyedropper, not the panel: a click copies the picked HEX and
+opens the panel with that color, a second press cancels a pick in progress. The panel shortcut
+opens the panel directly and never starts the eyedropper (it cancels a pick in progress). While
+either recorder listens on the Shortcuts page, both global bindings are released so the chord
+reaches the recorder. `--toggle` shares the pick path; `--open` is the way to open the panel
+directly (as the tray icon does).
 
 ## Releases
 
@@ -70,11 +75,12 @@ the tag itself and uploads tarballs, `SHA256SUMS` and `install.sh` to the releas
 ## Settings
 
 Settings live in `$XDG_CONFIG_HOME/pick-me/settings.txt` (`theme`, `default_copy`,
-`launch_on_startup` as `key=value` lines; tolerant reader in `src/settings.rs`). The gear button
-(top right of the panel) hides the picker and opens the settings window: the Shell's primary
-window, shown on demand over the undimmed desktop like Hex's (`src/settings_dialog.rs`). At 560pt
-wide and up it is two-pane — a sidebar (General is the only page so far; the version sits at its
-bottom) beside the settings group — and narrower windows fall back to the single card. Appearance
+`launch_on_startup`, `shortcut`, `panel_shortcut` as `key=value` lines; tolerant reader in
+`src/settings.rs`). The gear button (top right of the panel) hides the picker and opens the
+settings window: the Shell's primary window, shown on demand over the undimmed desktop like Hex's
+(`src/settings_dialog.rs`). At 560pt wide and up it is two-pane — a sidebar (General and
+Shortcuts pages; the version sits at its bottom) beside the settings group — and narrower windows
+fall back to the single card. Appearance
 and default copy format are dropdowns: rune-kit `Select`s (inline in the wide layout, field in the
 narrow) driven by an `open_menu` state on the host, mounted into a layer above the pane — Hex's
 pattern. `Kit::neutral` derives from `rune::tok`, so kit components match the panel's tokens. The panel

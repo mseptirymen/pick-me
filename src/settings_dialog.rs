@@ -18,6 +18,7 @@ use rune_kit::{
 
 use crate::{Shell, shell_page, shell_record_shortcut, shell_shortcut_recorder};
 use crate::picker::{CopyKind, apply_launch_on_startup, persist_settings};
+use crate::shortcut::Action;
 use crate::settings::{Settings, ThemeMode};
 
 /// The settings window's size: a sidebar plus the General pane.
@@ -57,6 +58,12 @@ static KEYBOARD_ICON: Icon = Icon {
     body: r#"<rect x="2" y="6" width="20" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
 
+static PANEL_ICON: Icon = Icon {
+    name: "settings-panel",
+    view: 24.0,
+    body: r#"<rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 9h6M7 13h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
+};
+
 static CLOSE_ICON: Icon = Icon {
     name: "settings-close",
     view: 24.0,
@@ -80,13 +87,18 @@ impl Page {
     }
 }
 
-/// What the Shortcuts page needs from the host: the recorder's own state and how the last
-/// change ended.
-pub(crate) struct ShortcutView<'a> {
-    pub(crate) page: Page,
+/// One shortcut row's recorder and outcome, on the Shortcuts page.
+pub(crate) struct ShortcutRow<'a> {
     pub(crate) recorder: &'a ShortcutRecorderState,
     pub(crate) message: Option<&'a str>,
     pub(crate) pending: bool,
+}
+
+/// What the Shortcuts page needs from the host: both rows and whether a controller is linked.
+pub(crate) struct ShortcutView<'a> {
+    pub(crate) page: Page,
+    pub(crate) pick: ShortcutRow<'a>,
+    pub(crate) panel: ShortcutRow<'a>,
     /// The window has a controller to send changes to.
     pub(crate) linked: bool,
 }
@@ -99,8 +111,8 @@ pub(crate) struct Host<S> {
     pub(crate) close_menu: fn(&mut S),
     pub(crate) close: fn(&mut S, &mut Tx),
     pub(crate) go: fn(&mut S, &mut Tx, Page),
-    pub(crate) record: fn(&mut S, Option<&Shortcut>, &mut Tx) -> Result<(), ShortcutError>,
-    pub(crate) access: fn(&mut S) -> &mut ShortcutRecorderState,
+    pub(crate) record: fn(&mut S, Action, Option<&Shortcut>, &mut Tx) -> Result<(), ShortcutError>,
+    pub(crate) access: fn(&mut S, Action) -> &mut ShortcutRecorderState,
 }
 
 // fn pointers are Copy whatever the state type is, so the host is too.
@@ -127,13 +139,12 @@ impl Shell {
     /// runtime lands such a commit at once unless the handler asks for motion. Ask, so the
     /// launch switch's knob still slides to its new side.
     pub(crate) fn sync_settings(&mut self, tx: &mut Tx, settings: Settings, settings_error: Option<String>) {
-        let shortcut = settings.shortcut.clone();
+        let pick = settings.shortcut.clone();
+        let panel = settings.panel_shortcut.clone();
         self.settings = settings;
         self.settings_error = settings_error;
-        if !self.shortcut_recorder.is_recording() && self.shortcut_applied != shortcut {
-            self.shortcut_applied = shortcut.clone();
-            self.shortcut_recorder = rune_kit::ShortcutRecorderState::new(shortcut);
-        }
+        self.sync_shortcut_slot(Action::Pick, pick);
+        self.sync_shortcut_slot(Action::Panel, panel);
         tx.animated();
     }
 
@@ -213,7 +224,9 @@ pub fn on_key(shell: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// Every close route (the window's ×, Done, Escape) lands here: return to the picker.
 pub fn on_close(shell: &mut Shell, _tx: &mut Tx) {
-    shell.shortcut_recorder.cancel();
+    for action in Action::ALL {
+        shell.shortcut_mut(action).recorder.cancel();
+    }
     shell.sync_shortcut_suspension();
     shell.done = true;
     if let Some(panel) = &shell.panel {
@@ -236,9 +249,16 @@ pub fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
     };
     let shortcut = ShortcutView {
         page: shell.page,
-        recorder: &shell.shortcut_recorder,
-        message: shell.shortcut_message.as_deref(),
-        pending: shell.shortcut_pending,
+        pick: ShortcutRow {
+            recorder: &shell.shortcut(Action::Pick).recorder,
+            message: shell.shortcut(Action::Pick).message.as_deref(),
+            pending: shell.shortcut(Action::Pick).pending,
+        },
+        panel: ShortcutRow {
+            recorder: &shell.shortcut(Action::Panel).recorder,
+            message: shell.shortcut(Action::Panel).message.as_deref(),
+            pending: shell.shortcut(Action::Panel).pending,
+        },
         linked: shell.shortcuts.is_some(),
     };
     root(cx, tok::theme(dark), dark, shell.settings.clone(), &shell.settings_error, shell.open_menu, shortcut, host)
@@ -450,33 +470,83 @@ fn general_page<S: 'static>(
     }
 }
 
-/// The Shortcuts page: one recorder for the app-owned pick chord.
-fn shortcuts_page<S: 'static>(kit: &Kit, theme: tok::Theme, view: &ShortcutView<'_>, wide: bool, host: Host<S>) -> El {
-    let recorder = ShortcutRecorder::new("shortcut-recorder", view.recorder, host.access)
-        .label("Color picker")
-        .on_change(host.record)
-        .disabled(view.pending || !view.linked)
+/// One Shortcuts page row: a recorder and its outcome beneath it.
+#[allow(clippy::too_many_arguments)]
+fn shortcut_row<S: 'static>(
+    kit: &Kit,
+    theme: tok::Theme,
+    entry: &ShortcutRow<'_>,
+    action: Action,
+    key: &'static str,
+    title: &'static str,
+    desc: &'static str,
+    glyph: &'static Icon,
+    linked: bool,
+    wide: bool,
+    host: Host<S>,
+) -> El {
+    let access = host.access;
+    let record = host.record;
+    let recorder = ShortcutRecorder::new(key, entry.recorder, move |state: &mut S| access(state, action))
+        .label(title)
+        .on_change(move |state: &mut S, chord: Option<&Shortcut>, tx: &mut Tx| {
+            record(state, action, chord, tx)
+        })
+        .disabled(entry.pending || !linked)
         .build(kit);
 
     let mut group = col().w_full();
     group = if wide {
-        group.child(wide_row(&KEYBOARD_ICON, "Color picker", theme, recorder))
+        group.child(wide_row(glyph, title, theme, recorder))
     } else {
         group
             .child(
                 col()
                     .pt(14.0)
                     .pb(10.0)
-                    .child(setting_row(&KEYBOARD_ICON, "Color picker", Some("Start the screen eyedropper from anywhere"), theme)),
+                    .child(setting_row(glyph, title, Some(desc), theme)),
             )
             .child(row().pb(14.0).child(recorder))
     };
-    if let Some(message) = view.message {
+    if let Some(message) = entry.message {
         group = group.child(text(message.to_owned()).font(type_::LABEL).color(rune::oklch(0.68, 0.2, 25.0)).wrap());
-    } else if view.pending {
+    } else if entry.pending {
         group = group.child(text("Applying…".to_owned()).font(type_::LABEL).color(theme.text_secondary));
     }
     group
+}
+
+/// The Shortcuts page: one recorder each for the app-owned pick and panel chords.
+fn shortcuts_page<S: 'static>(kit: &Kit, theme: tok::Theme, view: &ShortcutView<'_>, wide: bool, host: Host<S>) -> El {
+    col()
+        .w_full()
+        .child(shortcut_row(
+            kit,
+            theme,
+            &view.pick,
+            Action::Pick,
+            "shortcut-recorder",
+            "Color picker",
+            "Start the screen eyedropper from anywhere",
+            &KEYBOARD_ICON,
+            view.linked,
+            wide,
+            host,
+        ))
+        .child(hairline(theme))
+        .child(shortcut_row(
+            kit,
+            theme,
+            &view.panel,
+            Action::Panel,
+            "panel-shortcut-recorder",
+            "Open panel",
+            "Open the panel without the eyedropper",
+            &PANEL_ICON,
+            view.linked,
+            wide,
+            host,
+        ))
 }
 
 /// The selected page's content.
@@ -896,9 +966,19 @@ mod tests {
     #[test]
     fn syncing_takes_the_panels_snapshot() {
         let mut runtime = Runtime::new(Shell::default(), view, DIALOG_SIZE, Env::new(true, 2.0));
-        let saved = Settings { theme: ThemeMode::Light, default_copy: CopyKind::Rgb, launch_on_startup: true, ..Settings::default() };
+        let pick: rune::Shortcut = "ctrl+alt+k".parse().unwrap();
+        let panel: rune::Shortcut = "ctrl+alt+o".parse().unwrap();
+        let saved = Settings {
+            theme: ThemeMode::Light,
+            default_copy: CopyKind::Rgb,
+            launch_on_startup: true,
+            shortcut: Some(pick.clone()),
+            panel_shortcut: Some(panel.clone()),
+        };
         runtime.update(|shell, tx| shell.sync_settings(tx, saved.clone(), None));
         assert_eq!(runtime.state.settings, saved);
+        assert_eq!(runtime.state.shortcut(Action::Pick).recorder.shortcut(), Some(&pick));
+        assert_eq!(runtime.state.shortcut(Action::Panel).recorder.shortcut(), Some(&panel));
     }
 
     #[test]
@@ -1029,14 +1109,40 @@ mod tests {
     }
 
     #[test]
+    fn the_shortcuts_page_has_a_recorder_for_each_shortcut() {
+        let mut runtime = shell_runtime();
+        runtime.frame(0.0);
+        click(&mut runtime, "nav-shortcuts");
+        runtime.frame(0.0);
+        assert!(runtime.presented("shortcut-recorder").is_some(), "the pick recorder is drawn");
+        assert!(runtime.presented("panel-shortcut-recorder").is_some(), "the panel recorder is drawn");
+        assert!(runtime.presented("row-open-panel").is_some(), "the panel row is labelled");
+    }
+
+    #[test]
     fn recording_a_chord_asks_the_controller_and_marks_it_pending() {
         let mut runtime = shell_runtime();
-        runtime.update(|shell, _| shell.attach_shortcuts(crate::shortcut::test_link(), Some("ctrl+alt+c".parse().unwrap())));
+        runtime.update(|shell, _| {
+            shell.attach_shortcuts(
+                crate::shortcut::test_link(),
+                crate::shortcut::Chords::new(
+                    Some("ctrl+alt+c".parse().unwrap()),
+                    Some("ctrl+alt+p".parse().unwrap()),
+                ),
+            )
+        });
         runtime.update(|shell, tx| {
             let chord: rune::Shortcut = "ctrl+alt+k".parse().unwrap();
-            assert!(shell_record_shortcut(shell, Some(&chord), tx).is_ok());
+            assert!(shell_record_shortcut(shell, Action::Pick, Some(&chord), tx).is_ok());
         });
-        assert!(runtime.state.shortcut_pending);
+        assert!(runtime.state.shortcut(Action::Pick).pending);
+        assert!(!runtime.state.shortcut(Action::Panel).pending);
+
+        runtime.update(|shell, tx| {
+            let chord: rune::Shortcut = "ctrl+alt+o".parse().unwrap();
+            assert!(shell_record_shortcut(shell, Action::Panel, Some(&chord), tx).is_ok());
+        });
+        assert!(runtime.state.shortcut(Action::Panel).pending, "the panel recorder marks its own slot");
     }
 
     #[test]

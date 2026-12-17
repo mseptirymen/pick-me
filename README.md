@@ -8,7 +8,8 @@ anywhere on screen.
 - Copy HEX, RGB, or HSL with one click
 - Screen eyedropper with a live magnifier loupe; a click copies the color and opens the picker
 - A settings page (the gear button, top right): light, dark, or system appearance, the format
-  copied automatically after a pick, and launch on startup — saved as you change them
+  copied automatically after a pick, launch on startup, and the pick and panel shortcuts — saved
+  as you change them
 - Single instance: later launches drive the running app over a Unix socket
 
 ## Install
@@ -35,8 +36,9 @@ curl -fsSL https://github.com/mseptirymen/pick-me/releases/latest/download/insta
 ```
 
 Press **Ctrl+Alt+C** (**⌃⌥C** — Control+Option+C — on macOS) to pick from the screen: click any
-pixel, its hex goes to the clipboard, and the picker opens with that color. The tray icon opens the
-picker directly.
+pixel, its hex goes to the clipboard, and the picker opens with that color. **Ctrl+Alt+P**
+(**⌃⌥P** on macOS) opens the picker directly without the eyedropper. The tray icon opens the
+picker directly too. Both shortcuts can be changed on the settings window's Shortcuts page.
 
 To update, run the same command again — it fetches the latest release and replaces the binary in
 place. If it is already running, quit it from the tray and start it once more.
