@@ -20,9 +20,9 @@ use crate::Shell;
 use crate::settings::{Settings, ThemeMode};
 use crate::settings_dialog::{MenuKind, SegmentAction};
 
-pub const PANEL_SIZE: (f32, f32) = (320.0, 439.0);
+pub const PANEL_SIZE: (f32, f32) = (320.0, 581.0);
 const INNER_WIDTH: f32 = PANEL_SIZE.0 - 28.0;
-const SV_HEIGHT: f32 = 150.0;
+const SV_SIZE: f32 = INNER_WIDTH;
 
 fn default_color() -> Rgb {
     Rgb::new(79, 141, 247)
@@ -784,7 +784,7 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
         );
 
     let sv_cursor = el()
-        .absolute(panel.hsv.s * INNER_WIDTH - 7.0, (1.0 - panel.hsv.v) * SV_HEIGHT - 7.0)
+        .absolute(panel.hsv.s * INNER_WIDTH - 7.0, (1.0 - panel.hsv.v) * SV_SIZE - 7.0)
         .size(14.0, 14.0)
         .radius(7.0)
         .border(2.0, Color::WHITE)
@@ -792,7 +792,7 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
     let sv = el()
         .key("sv")
         .w(INNER_WIDTH)
-        .h(SV_HEIGHT)
+        .h(SV_SIZE)
         .radius(10.0)
         .clip_rounded(10.0)
         .fill(Hsv::pure(panel.hsv.h).to_rgb().to_rune())
@@ -813,7 +813,7 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
         .label("Saturation and brightness")
         .on_press_tx(|panel: &mut Panel, tx| {
             if let Some(point) = tx.press_point() {
-                panel.set_sv(point.x, point.y, INNER_WIDTH, SV_HEIGHT);
+                panel.set_sv(point.x, point.y, INNER_WIDTH, SV_SIZE);
             }
         })
         .on_drag(|panel: &mut Panel, drag: &mut Drag, _| {
@@ -1053,11 +1053,25 @@ mod tests {
     }
 
     #[test]
+    fn the_color_square_is_square_with_rounded_corners() {
+        let mut runtime = Runtime::new(state(), view, PANEL_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        let [_, _, width, height] = rect(&runtime, "sv");
+        assert_eq!((width, height), (292.0, 292.0), "the SV area is 1:1");
+        let sv = runtime
+            .elements()
+            .into_iter()
+            .find(|element| !element.exiting && element.key.as_deref() == Some("sv"))
+            .expect("the SV area is drawn");
+        assert_eq!(sv.radius, 10.0, "the corners stay rounded");
+    }
+
+    #[test]
     fn the_panel_height_matches_its_content() {
         let mut runtime = Runtime::new(state(), view, (1000.0, 700.0), Env::new(true, 2.0));
         runtime.frame(0.0);
         let [_, _, _, height] = rect(&runtime, "panel");
-        assert_eq!(height, 439.0, "the panel ends just after the pick button");
+        assert_eq!(height, 581.0, "the panel ends just after the pick button");
     }
 
     #[test]
@@ -1452,7 +1466,7 @@ mod tests {
         let mut runtime = Runtime::new(panel, view, (1000.0, 700.0), Env::new(true, 1.0));
         runtime.frame(0.0);
 
-        // The card sits at (340, 64, 320, 439); its padding is a non-control part of the card.
+        // The card sits at (340, 64, 320, 581); its padding is a non-control part of the card.
         runtime.pointer_down(345.0, 69.0);
         runtime.pointer_up(345.0, 69.0);
         runtime.frame(0.0);
