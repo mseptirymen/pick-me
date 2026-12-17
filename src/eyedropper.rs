@@ -217,8 +217,8 @@ pub fn view(eyedropper: &Eyedropper, cx: &mut Cx<Eyedropper>) -> El {
 
     let chip_width = match eyedropper.default_copy {
         CopyKind::Hex => 112.0,
-        CopyKind::Rgb => 132.0,
-        CopyKind::Hsl => 152.0,
+        CopyKind::Rgb => 184.0,
+        CopyKind::Hsl => 200.0,
     };
     let chip_x = (x + 20.0).min(width - chip_width - 8.0).max(8.0);
     let chip_y = (y - 46.0).max(8.0);
@@ -234,7 +234,7 @@ pub fn view(eyedropper: &Eyedropper, cx: &mut Cx<Eyedropper>) -> El {
         .border(1.0, Color::WHITE.alpha(0.18))
         .child(el().size(12.0, 12.0).radius(3.0).fill(rgb.to_rune()))
         .child(
-            text(eyedropper.default_copy.value(rgb))
+            text(eyedropper.default_copy.preview(rgb))
                 .key("color-preview")
                 .font(type_::MONO_CAPTION)
                 .color(Color::WHITE),
@@ -340,11 +340,11 @@ mod tests {
 
         runtime.update(|eye, _| eye.set_default_copy(crate::picker::CopyKind::Rgb));
         runtime.frame(0.0);
-        assert_eq!(preview(&runtime), "255, 0, 0", "the chip follows RGB");
+        assert_eq!(preview(&runtime), "RGB (255, 0, 0)", "the chip follows RGB");
 
         runtime.update(|eye, _| eye.set_default_copy(crate::picker::CopyKind::Hsl));
         runtime.frame(0.0);
-        assert_eq!(preview(&runtime), "0°, 100%, 50%", "the chip follows HSL");
+        assert_eq!(preview(&runtime), "HSL (0°, 100%, 50%)", "the chip follows HSL");
     }
 
     #[test]

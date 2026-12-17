@@ -93,7 +93,8 @@ Launch on startup is an XDG autostart entry (`$XDG_CONFIG_HOME/autostart/dev.mic
 with a bare `Exec`, so login lands in the tray). `main` refreshes it at startup when the setting is
 on, so it always points at the running binary. The default copy format governs the automatic copies
 (screen pick, the copy shortcut, tray and socket `copy`), the panel's top color preview, and the
-eyedropper's live chip; the per-row Copy chips stay literal.
+eyedropper's live chip; previews label RGB and HSL as `RGB (...)` / `HSL (...)`, copied text
+stays the plain value, and the per-row Copy chips stay literal.
 
 Closing the window any way (native ×, Done, Escape) returns to the picker via `App::on_close`. The
 headless preview has no Shell window to open, so its `settings` scene renders the same window

@@ -74,11 +74,22 @@ impl CopyKind {
         }
     }
 
+    /// The plain value copied to the clipboard.
     pub(crate) fn value(self, rgb: Rgb) -> String {
         match self {
             Self::Hex => rgb.hex(),
             Self::Rgb => rgb.rgb_text(),
             Self::Hsl => rgb.hsl_text(),
+        }
+    }
+
+    /// The value as previews show it: RGB and HSL carry their format label so the readout has
+    /// context; HEX already does with its leading `#`.
+    pub(crate) fn preview(self, rgb: Rgb) -> String {
+        match self {
+            Self::Hex => rgb.hex(),
+            Self::Rgb => format!("RGB ({})", rgb.rgb_text()),
+            Self::Hsl => format!("HSL ({})", rgb.hsl_text()),
         }
     }
 }
@@ -726,7 +737,7 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
                 .border(1.0, Color::WHITE.alpha(0.25)),
         )
         .child(
-            text(panel.settings.default_copy.value(rgb))
+            text(panel.settings.default_copy.preview(rgb))
                 .key("color-preview")
                 .font(type_::MONO_CAPTION)
                 .color(theme.text),
@@ -1223,11 +1234,11 @@ mod tests {
 
         runtime.update(|panel, _| panel.set_default_copy(CopyKind::Rgb));
         runtime.frame(0.0);
-        assert_eq!(preview(&runtime), "79, 141, 247", "the preview follows RGB");
+        assert_eq!(preview(&runtime), "RGB (79, 141, 247)", "the preview follows RGB");
 
         runtime.update(|panel, _| panel.set_default_copy(CopyKind::Hsl));
         runtime.frame(0.0);
-        assert_eq!(preview(&runtime), "218°, 91%, 64%", "the preview follows HSL");
+        assert_eq!(preview(&runtime), "HSL (218°, 91%, 64%)", "the preview follows HSL");
         let _ = std::fs::remove_dir_all(&config_home);
     }
 
