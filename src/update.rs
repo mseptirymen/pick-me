@@ -139,9 +139,17 @@ pub fn parse_sha256sums(text: &str, filename: &str) -> Result<[u8; 32], String> 
         if line.is_empty() {
             continue;
         }
-        let Some((hash, name)) = line.split_once("  ") else { continue };
-        if name != filename {
+        let references_expected = line
+            .split_whitespace()
+            .any(|token| token == filename || token.strip_prefix('*') == Some(filename));
+        if !references_expected {
             continue;
+        }
+        let Some((hash, name)) = line.split_once("  ") else {
+            return Err("release checksum line for the expected asset is malformed".into());
+        };
+        if name != filename {
+            return Err("release checksum line for the expected asset is malformed".into());
         }
         if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("release checksum file is malformed".into());
@@ -331,6 +339,13 @@ impl<'a> JsonParser<'a> {
     }
 
     fn skip_value(&mut self) -> Result<(), String> {
+        self.skip_value_at(0)
+    }
+
+    fn skip_value_at(&mut self, depth: usize) -> Result<(), String> {
+        if depth > 32 {
+            return Err("JSON nesting is too deep".into());
+        }
         self.skip_ws();
         match self.bytes.get(self.pos) {
             Some(b'"') => {
@@ -347,7 +362,7 @@ impl<'a> JsonParser<'a> {
                     if !self.eat(b':') {
                         return Err("expected ':'".into());
                     }
-                    self.skip_value()?;
+                    self.skip_value_at(depth + 1)?;
                     self.skip_ws();
                     match self.bytes.get(self.pos) {
                         Some(b',') => self.pos += 1,
@@ -366,7 +381,7 @@ impl<'a> JsonParser<'a> {
                     return Ok(());
                 }
                 loop {
-                    self.skip_value()?;
+                    self.skip_value_at(depth + 1)?;
                     self.skip_ws();
                     match self.bytes.get(self.pos) {
                         Some(b',') => self.pos += 1,
@@ -389,11 +404,66 @@ impl<'a> JsonParser<'a> {
                 if self.pos == start {
                     return Err("expected JSON value".into());
                 }
+                let token = std::str::from_utf8(&self.bytes[start..self.pos]).map_err(|_| "invalid JSON value")?;
+                if !matches!(token, "true" | "false" | "null") && !valid_json_number(token) {
+                    return Err("invalid JSON value".into());
+                }
             }
             None => return Err("unexpected end of JSON".into()),
         }
         Ok(())
     }
+}
+
+fn valid_json_number(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    let mut i = 0;
+    if bytes[i] == b'-' {
+        i += 1;
+        if i == bytes.len() {
+            return false;
+        }
+    }
+    if bytes[i] == b'0' {
+        i += 1;
+        if i < bytes.len() && bytes[i].is_ascii_digit() {
+            return false;
+        }
+    } else if (b'1'..=b'9').contains(&bytes[i]) {
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+    } else {
+        return false;
+    }
+    if i < bytes.len() && bytes[i] == b'.' {
+        i += 1;
+        let start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == start {
+            return false;
+        }
+    }
+    if i < bytes.len() && (bytes[i] == b'e' || bytes[i] == b'E') {
+        i += 1;
+        if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
+            i += 1;
+        }
+        let start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == start {
+            return false;
+        }
+    }
+    i == bytes.len()
 }
 
 fn parse_release_json(json: &str) -> Result<ReleasePayload, String> {
@@ -518,7 +588,7 @@ fn run(program: &str, args: &[String]) -> Result<Vec<u8>, String> {
 
 fn curl_text_args(url: &str) -> Vec<String> {
     let mut args: Vec<String> = CURL_ARGS.iter().map(|s| (*s).to_owned()).collect();
-    args.push(url.to_owned());
+    args.extend(["--max-filesize".into(), "2097152".into(), url.to_owned()]);
     args
 }
 
@@ -642,7 +712,7 @@ pub fn wait_for_restart_previous() {
         return;
     };
     let proc_root = Path::new("/proc");
-    wait_for_process(proc_root, previous, Duration::from_secs(10));
+    wait_for_process(proc_root, previous, Duration::from_secs(30));
 }
 
 fn wait_for_process(proc_root: &Path, pid: u32, timeout: Duration) {
@@ -812,9 +882,6 @@ pub fn install_with(
         return Err("The update archive escapes its temporary directory.".into());
     }
 
-    crate::desktop::install(exe, data_home)
-        .map_err(|e| format!("Could not refresh the desktop entry: {e}"))?;
-
     let parent = exe.parent().ok_or_else(|| "Could not find the install directory.".to_owned())?;
     let staging = parent.join(format!(".pick-me.new.{}", std::process::id()));
     let result = (|| -> Result<(), String> {
@@ -832,6 +899,8 @@ pub fn install_with(
         std::io::copy(&mut input, &mut out).map_err(|e| format!("Could not write the new binary: {e}"))?;
         let _ = out.sync_all();
         drop(out);
+        crate::desktop::install(exe, data_home)
+            .map_err(|e| format!("Could not refresh the desktop entry: {e}"))?;
         std::fs::rename(&staging, exe).map_err(|e| format!("Could not replace {}: {e}", exe.display()))
     })();
     if let Err(err) = result {
@@ -904,6 +973,13 @@ mod tests {
              {digest}  pick-me-0.4.0-x86_64-unknown-linux-gnu.tar.gz\n"
         );
         assert!(parse_sha256sums(&duplicate, "pick-me-0.4.0-x86_64-unknown-linux-gnu.tar.gz").is_err());
+        let single_space = format!("{digest} pick-me-0.4.0-x86_64-unknown-linux-gnu.tar.gz\n");
+        assert!(parse_sha256sums(&single_space, "pick-me-0.4.0-x86_64-unknown-linux-gnu.tar.gz").is_err());
+        let malformed_duplicate = format!(
+            "{digest}  pick-me-0.4.0-x86_64-unknown-linux-gnu.tar.gz\n\
+             {digest} pick-me-0.4.0-x86_64-unknown-linux-gnu.tar.gz\n"
+        );
+        assert!(parse_sha256sums(&malformed_duplicate, "pick-me-0.4.0-x86_64-unknown-linux-gnu.tar.gz").is_err());
     }
 
     #[test]
@@ -938,6 +1014,14 @@ mod tests {
         let tricky = r#"{"name":"\"tag_name\":\"v9.9.9\"","tag_name":"v0.4.0","published_at":"2026-01-01T00:00:00Z","body":""}"#;
         assert_eq!(parse_release_json(tricky).unwrap().tag, "v0.4.0");
         assert!(parse_release_json(r#"{"tag_name":"v0.4.0"}"#).is_err());
+        let malformed_primitive = r#"{"draft":nullx,"tag_name":"v0.4.0","published_at":"2026-01-01T00:00:00Z","body":""}"#;
+        assert!(parse_release_json(malformed_primitive).is_err());
+        let deep = format!(
+            "{{\"junk\":{}1{},\"tag_name\":\"v0.4.0\",\"published_at\":\"2026-01-01T00:00:00Z\",\"body\":\"\"}}",
+            "[".repeat(40),
+            "]".repeat(40)
+        );
+        assert!(parse_release_json(&deep).is_err());
     }
 
     use std::cell::RefCell;
@@ -1144,6 +1228,31 @@ mod tests {
         let err = install_with(&release, &tools, &exe, &bad_home, &temp_root, &mut |_| {}).unwrap_err();
         assert!(err.contains("desktop entry"), "{err}");
         assert_eq!(std::fs::read(&exe).unwrap(), b"old-binary");
+        let leftovers: Vec<_> = std::fs::read_dir(exe.parent().unwrap()).unwrap().collect();
+        assert_eq!(leftovers.len(), 1, "staging is cleaned up when the desktop entry fails");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_install_directory_fails_before_touching_the_desktop_entry() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("read-only");
+        let temp_root = dir.join("tmp");
+        let release = Release { version: "0.4.0".into(), date: "Dec 17, 2026".into(), notes: String::new() };
+        let stem = asset_stem("0.4.0", host_target().unwrap()).unwrap();
+        let entries = vec![
+            ArchiveEntry { name: format!("{stem}/"), kind: ArchiveKind::Directory },
+            ArchiveEntry { name: format!("{stem}/pick-me"), kind: ArchiveKind::File },
+        ];
+        let (tools, exe, data_home) = install_fixture(&dir, &release, false, entries);
+        let bin_dir = exe.parent().unwrap().to_path_buf();
+        std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let err = install_with(&release, &tools, &exe, &data_home, &temp_root, &mut |_| {}).unwrap_err();
+        std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(err.contains("Could not write the new binary"), "{err}");
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old-binary");
+        assert!(!crate::desktop::entry_path(&data_home).exists(), "the desktop entry is not touched on failure");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1154,11 +1263,56 @@ mod tests {
         assert!(args.windows(2).any(|w| w == ["--proto-redir", "=https"]));
         assert!(args.iter().any(|a| a == "-o"));
         assert!(!args.iter().any(|a| a == "sh" || a == "-c"));
+        let text_args = curl_text_args("https://api.github.com/repos/x/y/releases/latest");
+        assert!(text_args.windows(2).any(|w| w == ["--max-filesize", "2097152"]));
         let list = tar_list_args(Path::new("/tmp/a.tar.gz"));
         assert_eq!(list.first().map(String::as_str), Some("tar"));
         let extract = tar_extract_args(Path::new("/tmp/a.tar.gz"), Path::new("/tmp/dir"));
         assert!(extract.iter().any(|a| a == "--no-same-owner"));
         assert!(extract.iter().any(|a| a == "--no-same-permissions"));
+    }
+
+    #[test]
+    fn system_tools_reads_real_tar_archives_and_flags_symlinks() {
+        let dir = temp_dir("real-tar");
+        let stem = "pick-me-0.4.0-x86_64-unknown-linux-gnu";
+        let pkg = dir.join(stem);
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(pkg.join("pick-me"), b"real-binary").unwrap();
+        std::fs::write(pkg.join("LICENSE"), b"MIT").unwrap();
+        let archive = dir.join("release.tar.gz");
+        let status = std::process::Command::new("tar")
+            .args(["-czf", archive.to_str().unwrap(), "-C", dir.to_str().unwrap(), stem])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let tools = SystemTools::new();
+        let entries = tools.archive_entries(&archive).unwrap();
+        assert!(entries.iter().any(|e| e.name == format!("{stem}/pick-me") && e.kind == ArchiveKind::File));
+        assert!(entries.iter().any(|e| e.name == format!("{stem}/") && e.kind == ArchiveKind::Directory));
+        validate_archive_entries(&entries, stem).unwrap();
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        tools.extract(&archive, &out).unwrap();
+        assert_eq!(std::fs::read(out.join(stem).join("pick-me")).unwrap(), b"real-binary");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let link_pkg = dir.join("with-link");
+            std::fs::create_dir_all(&link_pkg).unwrap();
+            symlink("LICENSE", link_pkg.join("pick-me")).unwrap();
+            std::fs::write(link_pkg.join("LICENSE"), b"MIT").unwrap();
+            let link_archive = dir.join("link.tar.gz");
+            let status = std::process::Command::new("tar")
+                .args(["-czf", link_archive.to_str().unwrap(), "-C", link_pkg.to_str().unwrap(), "."])
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let entries = tools.archive_entries(&link_archive).unwrap();
+            assert!(entries.iter().any(|e| e.name.contains("pick-me") && e.kind == ArchiveKind::Other));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(debug_assertions)]

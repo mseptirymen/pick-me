@@ -35,6 +35,9 @@ exe="$target_dir/debug/pick-me"
 echo "Building the current version..."
 PICK_ME_VERSION_OVERRIDE= cargo build --manifest-path "$root/Cargo.toml" >/dev/null
 old_version=$("$exe" --version)
+old_semver=${old_version##* }
+old_major=${old_semver%%.*}
+fixture_version="$((old_major + 1)).0.0"
 cp "$exe" "$mock_dir/bin/pick-me"
 chmod 755 "$mock_dir/bin/pick-me"
 
@@ -43,11 +46,11 @@ restore() {
 }
 trap restore EXIT
 
-echo "Building the mock 0.4.0 release binary..."
-PICK_ME_VERSION_OVERRIDE=0.4.0 cargo build --manifest-path "$root/Cargo.toml" >/dev/null
+echo "Building the mock $fixture_version release binary..."
+PICK_ME_VERSION_OVERRIDE="$fixture_version" cargo build --manifest-path "$root/Cargo.toml" >/dev/null
 new_version=$("$exe" --version)
 
-asset="pick-me-0.4.0-$target"
+asset="pick-me-$fixture_version-$target"
 pkg="$mock_dir/package/$asset"
 mkdir -p "$pkg"
 cp "$exe" "$pkg/pick-me"
@@ -61,7 +64,7 @@ tar -czf "$mock_dir/feed/$asset.tar.gz" -C "$mock_dir/package" "$asset"
 today=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 cat > "$mock_dir/feed/latest.json" <<EOF
 {
-  "tag_name": "v0.4.0",
+  "tag_name": "v$fixture_version",
   "published_at": "$today",
   "body": "## New\n- Mock release served from a local update feed.\n\n## Changes\n- Verifies checksum, archive allowlist, staging, and restart.\n\n## Fixes\n- None (test fixture)."
 }
@@ -75,5 +78,5 @@ printf 'Old binary: %s (%s)\n' "$mock_dir/bin/pick-me" "$old_version"
 printf 'Fixture release: %s (%s)\n\n' "$asset" "$new_version"
 printf 'Run the old build with:\n\n  PICK_ME_MOCK_UPDATE_DIR="%s/feed" XDG_DATA_HOME="%s/data" XDG_CONFIG_HOME="%s/config" "%s/bin/pick-me" --open\n\n' \
   "$mock_dir" "$mock_dir" "$mock_dir" "$mock_dir"
-printf 'Open Settings, choose Update to 0.4.0, review the modal, then choose Update now.\n'
-printf 'The app verifies and installs the fixture binary, then restarts on 0.4.0.\n'
+printf 'Open Settings, choose Update to %s, review the modal, then choose Update now.\n' "$fixture_version"
+printf 'The app verifies and installs the fixture binary, then restarts on %s.\n' "$fixture_version"

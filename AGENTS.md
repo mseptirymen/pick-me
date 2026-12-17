@@ -83,9 +83,9 @@ plain `MAJOR.MINOR.PATCH`; asset names are built from the validated version plus
 target triple; curl is HTTPS-only with timeouts and a size limit; `SHA256SUMS` is parsed and
 SHA-256 verified in Rust (exact filename line, fail closed); archive entries are allowlisted
 (`<stem>/`, `<stem>/pick-me`, `<stem>/LICENSE`) with links/devices rejected and the extracted
-binary checked as a regular file inside a private temp dir; the desktop entry is refreshed before
-staging and renaming the binary, all without root. A read-only install directory fails with the old
-binary intact. Release signing is a planned follow-up. `rune-kit`'s `markdown` feature is enabled
+binary checked as a regular file inside a private temp dir; the new binary is staged, then the
+desktop entry is refreshed, then the binary is renamed into place, all without root. A read-only
+install directory fails before touching the desktop entry, with the old binary intact. Release signing is a planned follow-up. `rune-kit`'s `markdown` feature is enabled
 for the modal notes.
 
 For manual testing without a GitHub release, debug builds honor `PICK_ME_MOCK_UPDATE_DIR`:

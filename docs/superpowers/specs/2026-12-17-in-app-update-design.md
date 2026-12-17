@@ -23,7 +23,8 @@ the narrow card footer (which shows the version today) mirrors the same controls
 works without a sidebar.
 
 - **Default:** app name, version, and a small refresh icon button labelled “Check for updates”.
-- **Checking:** “Checking…” while a check is in flight; the icon is disabled.
+- **Checking:** the refresh icon spins in place while a check is in flight (no status text, so the
+  footer does not shift layout); the button is disabled.
 - **Up to date:** a manual check shows “Up to date” next to the icon; the automatic check on open
   stays quiet.
 - **Update available:** a compact `Update to 0.4.0` action appears with the version.
@@ -70,22 +71,25 @@ relies on: `curl` and `tar`.
   checked against the expected contents (`<name>/`, `<name>/pick-me`, `<name>/LICENSE`) so
   absolute paths, `..` and link/device entries are rejected.
 - Stages the new binary beside the current executable as `.pick-me.new.<pid>` using
-  `create_new` (does not follow an existing symlink), sets mode 0755, then renames over the
-  current executable. The rename leaves the running process on its old inode, matching
-  `install.sh`. Refuses to update and reports an error if the executable's directory is not
-  writable — no `sudo` and no privilege escalation.
+  `create_new` (does not follow an existing symlink) and sets mode 0755. Refuses to update and
+  reports an error if the executable's directory is not writable — no `sudo` and no privilege
+  escalation.
 - Refreshes the desktop entry and icon in-process with `desktop::install`, keeping the current
-  executable path, before swapping the binary so a desktop-entry failure aborts with the old
-  binary still in place.
+  executable path, after staging and before the rename, so a desktop-entry failure removes the
+  staging file and aborts with the old binary intact.
+- Renames the staged binary over the current executable. The rename leaves the running process
+  on its old inode, matching `install.sh`.
 - On any failure the old binary and desktop entry remain intact; temp and staging files are
   removed.
 
 ### Restart
 
-- After a successful install, the app requests Rune's built-in relaunch (`Tx::relaunch`):
-  the old process quits, and once it has exited the same executable is started again with the
-  same arguments. Rune's relaunch path already waits for the previous process, so the
-  single-instance socket, tray and shortcuts are released before the new process starts.
+- After a successful install, the worker spawns the known installed executable path with no
+  arguments and `PICK_ME_RESTART_AFTER=<old pid>` in the environment, then quits. The new process
+  waits for `/proc/<old pid>` to disappear (up to 30 seconds) so the single-instance socket, tray
+  and shortcuts are released before it starts.
+- `Tx::relaunch` is not used: after the rename it resolves `/proc/self/exe` to the deleted old
+  inode.
 - The new process starts normally into the tray (without reopening the settings window), and
   shortcuts and tray come back from the normal startup path.
 

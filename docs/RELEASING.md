@@ -90,7 +90,8 @@ pick-me --version   # expect the version you just tagged; the installer also wri
 
 Also check the in-app path once from an older installed copy: open Settings, confirm the footer
 offers the new version, click **Update to x.y.z**, review the modal, choose **Update now**, and
-confirm the app restarts on `pick-me --version`.
+confirm the restarted app is the new version (for example, `pick-me --version` prints the version
+you just tagged).
 
 ## What is automatic
 

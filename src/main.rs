@@ -167,11 +167,19 @@ impl Shell {
         if self.update_state.is_busy() || self.update_modal {
             return;
         }
-        let generation = self.next_update_generation();
-        self.update_state = UpdateState::Checking { manual };
+        if !manual && matches!(self.update_state, UpdateState::Available(_) | UpdateState::UpToDate) {
+            return;
+        }
         let Some(handle) = self.app_handle.clone() else {
+            self.update_state = if manual {
+                UpdateState::Failed { message: "Could not check for updates.".into(), manual: true, release: None }
+            } else {
+                UpdateState::Idle
+            };
             return;
         };
+        let generation = self.next_update_generation();
+        self.update_state = UpdateState::Checking { manual };
         std::thread::spawn(move || {
             let result = update::check_latest(&update::SystemTools::new());
             handle.update(move |shell, _| shell.on_update_check(generation, result));
@@ -217,11 +225,17 @@ impl Shell {
             UpdateState::Available(release) | UpdateState::Failed { release: Some(release), .. } => release.clone(),
             _ => return,
         };
-        let generation = self.next_update_generation();
-        self.update_state = UpdateState::Downloading(release.clone());
         let Some(handle) = self.app_handle.clone() else {
+            self.update_state = UpdateState::Failed {
+                message: "Could not start the update.".into(),
+                manual: true,
+                release: Some(release),
+            };
+            self.update_modal = true;
             return;
         };
+        let generation = self.next_update_generation();
+        self.update_state = UpdateState::Downloading(release.clone());
         let Ok(exe) = std::env::current_exe() else {
             self.on_install_failed(generation, release, "Could not find the running executable.".into());
             return;
@@ -773,14 +787,49 @@ mod tests {
     }
 
     #[test]
-    fn confirm_update_marks_downloading_and_a_failed_install_keeps_the_modal_open() {
+    fn confirm_update_without_a_worker_reports_an_error_instead_of_hanging() {
         let mut shell = Shell::default();
         shell.update_state = UpdateState::Available(release("0.4.0"));
         shell.update_modal = true;
         shell.confirm_update();
-        let generation = shell.update_generation;
-        assert_eq!(shell.update_state, UpdateState::Downloading(release("0.4.0")));
-        shell.on_install_failed(generation, release("0.4.0"), "checksum mismatch".into());
+        assert!(matches!(
+            &shell.update_state,
+            UpdateState::Failed { message, manual: true, release: Some(_) }
+                if message.contains("Could not start the update")
+        ));
+        assert!(shell.update_modal);
+        shell.cancel_update_modal();
+        assert!(!shell.update_modal);
+        assert_eq!(shell.update_state, UpdateState::Available(release("0.4.0")));
+    }
+
+    #[test]
+    fn a_check_without_a_worker_does_not_stick_busy() {
+        let mut shell = Shell::default();
+        shell.start_update_check(false);
+        assert_eq!(shell.update_state, UpdateState::Idle);
+        shell.start_update_check(true);
+        assert!(matches!(shell.update_state, UpdateState::Failed { manual: true, release: None, .. }));
+    }
+
+    #[test]
+    fn a_reopen_check_does_not_erase_a_known_update_offer() {
+        let mut shell = Shell::default();
+        shell.update_state = UpdateState::Available(release("0.4.0"));
+        shell.start_update_check(false);
+        assert_eq!(shell.update_state, UpdateState::Available(release("0.4.0")));
+        shell.update_state = UpdateState::UpToDate;
+        shell.start_update_check(false);
+        assert_eq!(shell.update_state, UpdateState::UpToDate);
+    }
+
+    #[test]
+    fn a_failed_install_keeps_the_modal_open_and_cancel_returns_to_the_offer() {
+        let mut shell = Shell::default();
+        shell.update_state = UpdateState::Downloading(release("0.4.0"));
+        shell.update_modal = true;
+        shell.update_generation = 1;
+        shell.on_install_failed(1, release("0.4.0"), "checksum mismatch".into());
         assert!(matches!(&shell.update_state, UpdateState::Failed { message, release: Some(_), .. } if message == "checksum mismatch"));
         assert!(shell.update_modal);
         shell.cancel_update_modal();

@@ -634,10 +634,19 @@ fn dialog_header<S: 'static>(theme: tok::Theme, title: &str, close: fn(&mut S, &
 }
 
 fn close_button<S: 'static>(theme: tok::Theme, close: fn(&mut S, &mut Tx)) -> El {
+    close_button_named(theme, "settings-close", "Close settings", close)
+}
+
+fn close_button_named<S: 'static>(
+    theme: tok::Theme,
+    key: &'static str,
+    label: &'static str,
+    close: fn(&mut S, &mut Tx),
+) -> El {
     row()
-        .key("settings-close")
+        .key(key)
         .role("button")
-        .label("Close settings")
+        .label(label)
         .focusable(true)
         .size(26.0, 26.0)
         .center()
@@ -831,6 +840,11 @@ fn update_modal_footer<S: 'static>(theme: tok::Theme, state: &UpdateState, host:
 
 fn update_modal<S: 'static>(kit: &Kit, theme: tok::Theme, update: &UpdateView<'_>, host: Host<S>) -> El {
     let Some(release) = release_of(update.state) else { return el() };
+    let close = if update.state.is_installing() {
+        el()
+    } else {
+        close_button_named(theme, "update-close", "Back to settings", host.cancel_update)
+    };
     col()
         .key("update-modal")
         .w_full()
@@ -844,7 +858,7 @@ fn update_modal<S: 'static>(kit: &Kit, theme: tok::Theme, update: &UpdateView<'_
                 .center_y()
                 .child(text("Update Pick Me".to_owned()).font(type_::TITLE).color(theme.text))
                 .child(spacer())
-                .child(close_button(theme, host.cancel_update)),
+                .child(close),
         )
         .child(el().h(1.0).w_full().fill(theme.separator))
         .child(
@@ -1447,7 +1461,10 @@ mod tests {
         assert!(runtime.presented("version-label").is_some());
         click(&mut runtime, "update-check");
         runtime.frame(0.0);
-        assert_eq!(runtime.state.update_state, crate::update::UpdateState::Checking { manual: true });
+        assert!(
+            matches!(runtime.state.update_state, crate::update::UpdateState::Failed { manual: true, release: None, .. }),
+            "without a worker it surfaces an error instead of hanging"
+        );
     }
 
     #[test]
@@ -1507,6 +1524,7 @@ mod tests {
         assert!(runtime.presented("update-notes-card").is_some());
         assert!(runtime.presented("update-install").is_some());
         assert!(runtime.presented("update-cancel").is_some());
+        assert!(runtime.presented("update-close").is_some());
         assert!(runtime.presented("settings-window").is_none(), "the settings pane is swapped out");
     }
 
@@ -1526,7 +1544,7 @@ mod tests {
     }
 
     #[test]
-    fn update_now_starts_installing_and_shows_progress_instead_of_actions() {
+    fn update_now_without_a_worker_reports_an_error_instead_of_hanging() {
         let mut runtime = shell_runtime();
         runtime.update(|shell, _| {
             shell.update_state = crate::update::UpdateState::Available(update_release());
@@ -1535,10 +1553,25 @@ mod tests {
         runtime.frame(0.0);
         click(&mut runtime, "update-install");
         runtime.frame(0.0);
-        assert_eq!(runtime.state.update_state, crate::update::UpdateState::Downloading(update_release()));
+        assert!(matches!(
+            &runtime.state.update_state,
+            crate::update::UpdateState::Failed { release: Some(_), manual: true, .. }
+        ));
+        assert!(runtime.presented("update-error").is_some());
+    }
+
+    #[test]
+    fn an_installing_modal_shows_progress_instead_of_actions() {
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| {
+            shell.update_state = crate::update::UpdateState::Downloading(update_release());
+            shell.update_modal = true;
+        });
+        runtime.frame(0.0);
         assert!(runtime.presented("update-progress").is_some());
         assert!(runtime.presented("update-install").is_none());
         assert!(runtime.presented("update-cancel").is_none());
+        assert!(runtime.presented("update-close").is_none());
     }
 
     #[test]
