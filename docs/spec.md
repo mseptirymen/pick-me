@@ -14,7 +14,7 @@ after an OnDemand layer surface maps, which would otherwise close the picker rig
 ## Shell
 
 - One windowless Rune app owns the tray item, the global shortcut, and two native overlays.
-- The **panel** is a full-screen transparent layer-shell overlay. A 320×431 card floats at the top
+- The **panel** is a full-screen transparent layer-shell overlay. A 320×427 card floats at the top
   centre with a shadow; the transparent rest is a scrim. Clicking the scrim dismisses the panel.
   A full-screen overlay gives the card proper placement on Wayland and lets clicks and keys work
   without owning a toplevel window.

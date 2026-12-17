@@ -20,7 +20,7 @@ use crate::Shell;
 use crate::settings::{Settings, ThemeMode};
 use crate::settings_dialog::{MenuKind, SegmentAction};
 
-pub const PANEL_SIZE: (f32, f32) = (320.0, 431.0);
+pub const PANEL_SIZE: (f32, f32) = (320.0, 427.0);
 const INNER_WIDTH: f32 = PANEL_SIZE.0 - 28.0;
 const SV_HEIGHT: f32 = 150.0;
 
@@ -632,14 +632,15 @@ fn copy_chip(panel: &Panel, kind: CopyKind, theme: tok::Theme) -> El {
         .border(1.0, border)
         .hover(theme.hover)
         .on_press_tx(move |panel: &mut Panel, tx| panel.copy(kind, tx))
-        .child(icon(glyph, 14.0).key(glyph_key).color(ink))
+        .child(icon(glyph, 12.0).key(glyph_key).color(ink))
 }
 
 fn value_row(panel: &Panel, kind: CopyKind, value: String, theme: tok::Theme) -> El {
     row()
         .key(format!("row-{}", kind.key()))
         .h(30.0)
-        .px(10.0)
+        .pl(10.0)
+        .pr(4.0)
         .gap(8.0)
         .radius(8.0)
         .center_y()
@@ -863,9 +864,11 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
         })
         .on_submit(|panel: &mut Panel, _| panel.on_hex_submit());
     let hex_row = row()
-        .h(34.0)
+        .key("row-hex")
+        .h(30.0)
         .w_full()
-        .px(10.0)
+        .pl(10.0)
+        .pr(4.0)
         .gap(8.0)
         .radius(8.0)
         .center_y()
@@ -1046,7 +1049,7 @@ mod tests {
         let mut runtime = Runtime::new(state(), view, (1000.0, 700.0), Env::new(true, 2.0));
         runtime.frame(0.0);
         let [_, _, _, height] = rect(&runtime, "panel");
-        assert_eq!(height, 431.0, "the panel ends just after the pick button");
+        assert_eq!(height, 427.0, "the panel ends just after the pick button");
     }
 
     #[test]
@@ -1060,6 +1063,8 @@ mod tests {
         let mut runtime = Runtime::new(state(), view, PANEL_SIZE, Env::new(true, 2.0));
         runtime.frame(0.0);
         assert!(shown(&runtime, "copy-hex-icon"), "the copy glyph is drawn");
+        let icon = runtime.presented("copy-hex-icon").expect("the copy glyph has bounds").0;
+        assert_eq!((icon[2], icon[3]), (12.0, 12.0), "the copy glyph is 12 points");
         assert!(!shown(&runtime, "check-hex-icon"), "no check before copying");
         assert!(
             runtime.elements().into_iter().all(|element| {
@@ -1087,6 +1092,23 @@ mod tests {
             shown(&runtime, "copy-hex-icon"),
             "the earlier chip returns to the copy glyph"
         );
+    }
+
+    #[test]
+    fn the_copy_buttons_sit_evenly_inside_their_rows() {
+        let mut runtime = Runtime::new(state(), view, PANEL_SIZE, Env::new(true, 2.0));
+        runtime.frame(0.0);
+        for (row_key, button_key) in
+            [("row-hex", "copy-hex"), ("row-rgb", "copy-rgb"), ("row-hsl", "copy-hsl")]
+        {
+            let [rx, ry, rw, rh] = rect(&runtime, row_key);
+            let [bx, by, bw, bh] = rect(&runtime, button_key);
+            let top = by - ry;
+            let bottom = ry + rh - (by + bh);
+            let right = rx + rw - (bx + bw);
+            assert_eq!(top, bottom, "{row_key}: the button is vertically centred");
+            assert_eq!(right, top, "{row_key}: right inset matches top and bottom insets");
+        }
     }
 
     #[test]
@@ -1420,7 +1442,7 @@ mod tests {
         let mut runtime = Runtime::new(panel, view, (1000.0, 700.0), Env::new(true, 1.0));
         runtime.frame(0.0);
 
-        // The card sits at (340, 64, 320, 431); its padding is a non-control part of the card.
+        // The card sits at (340, 64, 320, 427); its padding is a non-control part of the card.
         runtime.pointer_down(345.0, 69.0);
         runtime.pointer_up(345.0, 69.0);
         runtime.frame(0.0);
