@@ -44,6 +44,17 @@ impl UpdateState {
     pub fn is_installing(&self) -> bool {
         matches!(self, Self::Downloading(_) | Self::Installing(_) | Self::Restarting(_))
     }
+
+    pub fn release(&self) -> Option<&Release> {
+        match self {
+            Self::Available(release)
+            | Self::Downloading(release)
+            | Self::Installing(release)
+            | Self::Restarting(release) => Some(release),
+            Self::Failed { release: Some(release), .. } => Some(release),
+            _ => None,
+        }
+    }
 }
 
 pub fn release_version(tag: &str) -> Result<String, String> {

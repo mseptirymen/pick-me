@@ -9,14 +9,24 @@ use rune::{AppHandle, OverlayHandle};
 use crate::Shell;
 use crate::picker::Panel;
 
-/// The command a launch asks for, if any.
+/// The command a launch asks for, if any. A process relaunched by an in-app update keeps its
+/// original arguments (Rune replays them), so it starts bare in the tray instead of replaying
+/// `--toggle`/`--open`/`--pick`.
 pub fn command_from_args() -> Option<&'static str> {
-    let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|arg| arg == "--pick") {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    command_from_args_in(&args, std::env::var_os("RUNE_RELAUNCH_AFTER").is_some())
+}
+
+fn command_from_args_in(args: &[std::ffi::OsString], relaunched: bool) -> Option<&'static str> {
+    if relaunched {
+        return None;
+    }
+    let has = |flag: &str| args.iter().any(|arg| arg == flag);
+    if has("--pick") {
         Some("pick")
-    } else if args.iter().any(|arg| arg == "--toggle") {
+    } else if has("--toggle") {
         Some("toggle")
-    } else if args.iter().any(|arg| arg == "--open") {
+    } else if has("--open") {
         Some("open")
     } else {
         None
@@ -106,5 +116,20 @@ mod tests {
     fn the_socket_is_named_after_the_app() {
         let dir = std::path::PathBuf::from("/run/user/1000");
         assert_eq!(socket_path_in(dir.clone()), dir.join("pick-me.sock"));
+    }
+
+    #[test]
+    fn a_relaunched_process_ignores_launch_commands() {
+        let args = |rest: &[&str]| {
+            std::iter::once("pick-me".to_owned())
+                .chain(rest.iter().map(|arg| arg.to_string()))
+                .map(std::ffi::OsString::from)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(command_from_args_in(&args(&["--toggle"]), false), Some("toggle"));
+        assert_eq!(command_from_args_in(&args(&["--open"]), false), Some("open"));
+        assert_eq!(command_from_args_in(&args(&["--toggle"]), true), None);
+        assert_eq!(command_from_args_in(&args(&["--open"]), true), None);
+        assert_eq!(command_from_args_in(&args(&["--pick"]), true), None);
     }
 }

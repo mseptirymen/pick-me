@@ -71,7 +71,10 @@ the panel directly (as the tray icon does).
 the narrow card footer) shows the version and a refresh button; opening settings checks GitHub
 read-only, and an update is installed only after the user clicks **Update** and then **Update now**
 in the modal (version, date, Markdown release notes in a nested card). After a successful install
-`Tx::relaunch` restarts the app.
+`Tx::relaunch` restarts the app; the relaunched process ignores its replayed CLI command
+(`RUNE_RELAUNCH_AFTER` in the environment) so it starts bare in the tray. An install failure that
+happens while settings is closed keeps its modal state so reopening settings shows the error, and
+the automatic check on open does not replace it.
 
 Safety rules: no shell (`curl` and `tar` run with fixed argv via `Command`); `tag_name` must be
 plain `MAJOR.MINOR.PATCH`; asset names are built from the validated version plus a hardcoded

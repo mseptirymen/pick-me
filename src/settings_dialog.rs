@@ -253,7 +253,7 @@ fn shell_install_update(shell: &mut Shell, tx: &mut Tx) {
 pub fn on_key(shell: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
     match event.key {
         Key::Escape => {
-            if shell.update_modal {
+            if shell.update_modal && shell.update_state.release().is_some() {
                 shell.cancel_update_modal();
                 tx.instant();
             } else {
@@ -801,14 +801,7 @@ fn dialog_button<S: 'static>(
 }
 
 fn release_of(state: &UpdateState) -> Option<&Release> {
-    match state {
-        UpdateState::Available(release)
-        | UpdateState::Downloading(release)
-        | UpdateState::Installing(release)
-        | UpdateState::Restarting(release) => Some(release),
-        UpdateState::Failed { release: Some(release), .. } => Some(release),
-        _ => None,
-    }
+    state.release()
 }
 
 fn update_modal_footer<S: 'static>(theme: tok::Theme, state: &UpdateState, host: Host<S>) -> El {
@@ -1588,6 +1581,39 @@ mod tests {
         runtime.frame(0.0);
         assert!(runtime.state.update_modal, "install cannot be cancelled by Escape");
         assert!(!runtime.state.done);
+    }
+
+    #[test]
+    fn an_install_failure_after_closing_settings_survives_reopen() {
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| {
+            shell.update_state = crate::update::UpdateState::Installing(update_release());
+            shell.update_modal = true;
+        });
+        runtime.update(|shell, tx| on_close(shell, tx));
+        assert!(runtime.state.update_modal, "the busy modal survives close");
+        let generation = runtime.state.update_generation;
+        runtime.update(|shell, _| shell.on_install_failed(generation, update_release(), "checksum mismatch".into()));
+        assert!(matches!(runtime.state.update_state, crate::update::UpdateState::Failed { release: Some(_), manual: true, .. }));
+        runtime.update(|shell, _| shell.start_update_check(false));
+        assert!(
+            matches!(runtime.state.update_state, crate::update::UpdateState::Failed { release: Some(_), .. }),
+            "the automatic check on reopen must not replace the install failure"
+        );
+        assert!(runtime.state.update_modal, "the modal is still there for the reopened window");
+    }
+
+    #[test]
+    fn escape_closes_settings_when_the_modal_has_no_release() {
+        let mut runtime = shell_runtime();
+        runtime.update(|shell, _| {
+            shell.update_state = crate::update::UpdateState::Idle;
+            shell.update_modal = true;
+        });
+        runtime.frame(0.0);
+        runtime.key(escape_event());
+        runtime.frame(0.0);
+        assert!(runtime.state.done, "no modal is drawn, so Escape closes the window");
     }
 
     #[test]

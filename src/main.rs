@@ -164,7 +164,7 @@ impl Shell {
     }
 
     pub(crate) fn start_update_check(&mut self, manual: bool) {
-        if self.update_state.is_busy() {
+        if self.update_state.is_busy() || self.update_modal {
             return;
         }
         let generation = self.next_update_generation();
@@ -190,6 +190,7 @@ impl Shell {
             Err(message) if manual => UpdateState::Failed { message, manual: true, release: None },
             Err(_) => UpdateState::Idle,
         };
+        self.update_modal &= self.update_state.release().is_some();
     }
 
     pub(crate) fn open_update_modal(&mut self) {
