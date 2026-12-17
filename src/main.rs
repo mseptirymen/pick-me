@@ -11,6 +11,7 @@ mod picker;
 mod settings;
 mod settings_dialog;
 mod shortcut;
+mod update;
 
 use rune::{
     App, AppSpec, DisplayTarget, KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions,
