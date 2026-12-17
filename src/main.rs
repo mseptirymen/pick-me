@@ -22,6 +22,7 @@ use crate::color::{Hsv, Rgb};
 use crate::eyedropper::Eyedropper;
 use crate::picker::{CopyKind, PANEL_SIZE, Panel};
 use crate::settings::Settings;
+use crate::update::UpdateState;
 
 /// The window's state for one app-owned shortcut.
 #[derive(Default)]
@@ -64,6 +65,11 @@ pub(crate) struct Shell {
     pub(crate) shortcut_slots: [ShortcutSlot; 2],
     /// Which settings page is showing.
     pub(crate) page: settings_dialog::Page,
+    /// The app handle workers use to report update progress back to the UI thread.
+    pub(crate) app_handle: Option<rune::AppHandle<Shell>>,
+    pub(crate) update_state: UpdateState,
+    pub(crate) update_modal: bool,
+    pub(crate) update_generation: u64,
 }
 
 impl Shell {
@@ -150,6 +156,123 @@ impl Shell {
                 slot.suspended = false;
             }
         }
+    }
+
+    fn next_update_generation(&mut self) -> u64 {
+        self.update_generation = self.update_generation.wrapping_add(1);
+        self.update_generation
+    }
+
+    pub(crate) fn start_update_check(&mut self, manual: bool) {
+        if self.update_state.is_busy() {
+            return;
+        }
+        let generation = self.next_update_generation();
+        self.update_state = UpdateState::Checking { manual };
+        let Some(handle) = self.app_handle.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let result = update::check_latest(&update::SystemTools);
+            handle.update(move |shell, _| shell.on_update_check(generation, result));
+        });
+    }
+
+    pub(crate) fn on_update_check(&mut self, generation: u64, result: Result<Option<update::Release>, String>) {
+        if generation != self.update_generation {
+            return;
+        }
+        let manual = matches!(self.update_state, UpdateState::Checking { manual: true });
+        self.update_state = match result {
+            Ok(Some(release)) => UpdateState::Available(release),
+            Ok(None) if manual => UpdateState::UpToDate,
+            Ok(None) => UpdateState::Idle,
+            Err(message) if manual => UpdateState::Failed { message, manual: true, release: None },
+            Err(_) => UpdateState::Idle,
+        };
+    }
+
+    pub(crate) fn open_update_modal(&mut self) {
+        if matches!(self.update_state, UpdateState::Available(_)) {
+            self.update_modal = true;
+        }
+    }
+
+    pub(crate) fn cancel_update_modal(&mut self) {
+        if self.update_state.is_installing() {
+            return;
+        }
+        self.update_modal = false;
+        if let UpdateState::Failed { release: Some(release), .. } = &self.update_state {
+            self.update_state = UpdateState::Available(release.clone());
+        }
+    }
+
+    pub(crate) fn confirm_update(&mut self) {
+        if self.update_state.is_busy() {
+            return;
+        }
+        let release = match &self.update_state {
+            UpdateState::Available(release) | UpdateState::Failed { release: Some(release), .. } => release.clone(),
+            _ => return,
+        };
+        let generation = self.next_update_generation();
+        self.update_state = UpdateState::Downloading(release.clone());
+        let Some(handle) = self.app_handle.clone() else {
+            return;
+        };
+        let Ok(exe) = std::env::current_exe() else {
+            self.on_install_failed(generation, release, "Could not find the running executable.".into());
+            return;
+        };
+        let data_home = desktop::data_home();
+        std::thread::spawn(move || {
+            let phase_handle = handle.clone();
+            let phase_release = release.clone();
+            let mut on_phase = move |phase: update::InstallPhase| {
+                let handle = phase_handle.clone();
+                let release = phase_release.clone();
+                handle.update(move |shell, _| shell.on_install_phase(generation, &release, phase));
+            };
+            let result = update::install_with(
+                &release,
+                &update::SystemTools,
+                &exe,
+                &data_home,
+                &std::env::temp_dir(),
+                &mut on_phase,
+            );
+            match result {
+                Ok(()) => handle.update(move |shell, tx| shell.on_install_done(generation, release, tx)),
+                Err(message) => handle.update(move |shell, _| shell.on_install_failed(generation, release, message)),
+            }
+        });
+    }
+
+    pub(crate) fn on_install_phase(&mut self, generation: u64, release: &update::Release, phase: update::InstallPhase) {
+        if generation != self.update_generation {
+            return;
+        }
+        self.update_state = match phase {
+            update::InstallPhase::Downloading => UpdateState::Downloading(release.clone()),
+            update::InstallPhase::Installing => UpdateState::Installing(release.clone()),
+        };
+    }
+
+    pub(crate) fn on_install_done(&mut self, generation: u64, release: update::Release, tx: &mut Tx) {
+        if generation != self.update_generation {
+            return;
+        }
+        self.update_state = UpdateState::Restarting(release);
+        tx.relaunch();
+    }
+
+    pub(crate) fn on_install_failed(&mut self, generation: u64, release: update::Release, message: String) {
+        if generation != self.update_generation {
+            return;
+        }
+        self.update_state = UpdateState::Failed { message, manual: true, release: Some(release) };
+        self.update_modal = true;
     }
 
     /// Persist an accepted chord through the panel when one is attached, as the other
@@ -380,6 +503,9 @@ fn run(command: Option<&'static str>) {
         .float_on_open()
         .on_close(settings_dialog::on_close);
     app.handle().set_color_scheme(saved.theme.color_scheme());
+    let shell_handle = app.handle();
+    let for_shell = shell_handle.clone();
+    shell_handle.update(move |shell, _| shell.app_handle = Some(for_shell));
     // The app owns the shortcut: the controller binds it while the app runs and releases it
     // when the process ends.
     shortcut::start(app.handle(), shortcut::Chords::from(&saved));
@@ -593,5 +719,73 @@ mod tests {
         // The version flag still outranks a desktop-entry action.
         assert_eq!(startup(&args(&["--version", "--install-desktop-entry"])), Startup::Version);
         assert_eq!(startup(&args(&[])), Startup::Interactive);
+    }
+
+    use crate::update::UpdateState;
+
+    fn release(version: &str) -> crate::update::Release {
+        crate::update::Release { version: version.into(), date: "Dec 17, 2026".into(), notes: "## New\n- Faster".into() }
+    }
+
+    #[test]
+    fn a_newer_check_result_is_offered_and_stale_results_are_ignored() {
+        let mut shell = Shell::default();
+        shell.update_state = UpdateState::Checking { manual: true };
+        shell.update_generation = 2;
+        shell.on_update_check(1, Ok(Some(release("9.9.9"))));
+        assert_eq!(shell.update_state, UpdateState::Checking { manual: true }, "stale generation is dropped");
+        shell.on_update_check(2, Ok(Some(release("0.4.0"))));
+        assert_eq!(shell.update_state, UpdateState::Available(release("0.4.0")));
+    }
+
+    #[test]
+    fn automatic_check_failures_are_quiet_but_manual_ones_are_shown() {
+        let mut shell = Shell::default();
+        shell.update_generation = 1;
+        shell.update_state = UpdateState::Checking { manual: false };
+        shell.on_update_check(1, Err("offline".into()));
+        assert_eq!(shell.update_state, UpdateState::Idle);
+        shell.update_generation = 2;
+        shell.update_state = UpdateState::Checking { manual: true };
+        shell.on_update_check(2, Err("offline".into()));
+        assert!(matches!(shell.update_state, UpdateState::Failed { manual: true, release: None, .. }));
+    }
+
+    #[test]
+    fn the_modal_only_opens_for_an_available_update_and_cancel_returns_to_it() {
+        let mut shell = Shell::default();
+        shell.open_update_modal();
+        assert!(!shell.update_modal, "nothing available, no modal");
+        shell.update_state = UpdateState::Available(release("0.4.0"));
+        shell.open_update_modal();
+        assert!(shell.update_modal);
+        shell.cancel_update_modal();
+        assert!(!shell.update_modal);
+        assert!(matches!(shell.update_state, UpdateState::Available(_)), "cancel keeps the offer");
+    }
+
+    #[test]
+    fn confirm_update_marks_downloading_and_a_failed_install_keeps_the_modal_open() {
+        let mut shell = Shell::default();
+        shell.update_state = UpdateState::Available(release("0.4.0"));
+        shell.update_modal = true;
+        shell.confirm_update();
+        let generation = shell.update_generation;
+        assert_eq!(shell.update_state, UpdateState::Downloading(release("0.4.0")));
+        shell.on_install_failed(generation, release("0.4.0"), "checksum mismatch".into());
+        assert!(matches!(&shell.update_state, UpdateState::Failed { message, release: Some(_), .. } if message == "checksum mismatch"));
+        assert!(shell.update_modal);
+        shell.cancel_update_modal();
+        assert!(!shell.update_modal);
+        assert_eq!(shell.update_state, UpdateState::Available(release("0.4.0")));
+    }
+
+    #[test]
+    fn an_installing_update_cannot_be_cancelled_by_closing_the_modal() {
+        let mut shell = Shell::default();
+        shell.update_state = UpdateState::Installing(release("0.4.0"));
+        shell.update_modal = true;
+        shell.cancel_update_modal();
+        assert!(shell.update_modal, "install cannot be cancelled");
     }
 }

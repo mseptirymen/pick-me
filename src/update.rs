@@ -23,6 +23,29 @@ struct ReleasePayload {
     notes: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum UpdateState {
+    #[default]
+    Idle,
+    Checking { manual: bool },
+    UpToDate,
+    Available(Release),
+    Downloading(Release),
+    Installing(Release),
+    Restarting(Release),
+    Failed { message: String, manual: bool, release: Option<Release> },
+}
+
+impl UpdateState {
+    pub fn is_busy(&self) -> bool {
+        matches!(self, Self::Checking { .. } | Self::Downloading(_) | Self::Installing(_) | Self::Restarting(_))
+    }
+
+    pub fn is_installing(&self) -> bool {
+        matches!(self, Self::Downloading(_) | Self::Installing(_) | Self::Restarting(_))
+    }
+}
+
 pub fn release_version(tag: &str) -> Result<String, String> {
     let version = tag.strip_prefix('v').ok_or_else(|| "not a version tag".to_owned())?;
     if !valid_version(version) {
@@ -629,6 +652,7 @@ pub enum InstallPhase {
     Installing,
 }
 
+#[allow(dead_code)]
 pub fn install(release: &Release, tools: &dyn Tools, exe: &Path, data_home: &Path) -> Result<(), String> {
     install_with(release, tools, exe, data_home, &std::env::temp_dir(), &mut |_| {})
 }
