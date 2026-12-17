@@ -11,6 +11,7 @@ use rune::{
     AppHandle, Color, Cx, Drag, El, Icon, Key, KeyEvent, OverlayHandle, TextEdit, Tx, col, el, icon,
     row, spacer, text, text_input,
 };
+use rune_kit::{Keybind, KeybindMetrics, Kit};
 
 use crate::capture;
 use crate::color::{Hsv, Rgb};
@@ -19,7 +20,7 @@ use crate::Shell;
 use crate::settings::{Settings, ThemeMode};
 use crate::settings_dialog::{MenuKind, SegmentAction};
 
-pub const PANEL_SIZE: (f32, f32) = (320.0, 418.0);
+pub const PANEL_SIZE: (f32, f32) = (320.0, 431.0);
 const INNER_WIDTH: f32 = PANEL_SIZE.0 - 28.0;
 const SV_HEIGHT: f32 = 150.0;
 
@@ -595,13 +596,6 @@ fn danger() -> Color {
     rune::oklch(0.68, 0.2, 25.0)
 }
 
-/// A chord's keycaps joined the way the shortcut is written in hints and settings messages.
-fn chord_label(chord: &rune::Shortcut) -> String {
-    chord
-        .keycaps()
-        .join(if cfg!(target_os = "macos") { "" } else { "+" })
-}
-
 fn copy_chip(panel: &Panel, kind: CopyKind, theme: tok::Theme) -> El {
     let copied = panel.copied == Some(kind);
     let (fill, ink, border) = if copied {
@@ -728,6 +722,15 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
     }
     let dark = panel.settings.theme.is_dark(cx.system_dark());
     let theme = tok::theme(dark);
+    let mut kit = Kit::neutral(dark);
+    kit.metrics.keybind = Some(KeybindMetrics {
+        height: 20.0,
+        padding_x: 5.0,
+        radius: 5.0,
+        border_width: 1.0,
+        label: type_::LABEL,
+        ..KeybindMetrics::kit(&kit)
+    });
     let rgb = panel.rgb();
 
     let header = row()
@@ -876,15 +879,17 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
         .child(icon(&EYEDROPPER_ICON, 15.0).color(theme.text))
         .child(text("Pick from screen").font(type_::BODY).color(theme.text));
     if let Some(chord) = &panel.settings.shortcut {
+        let caps = chord.keycaps();
         pick = pick
             .child(spacer())
-            .child(
-                text(chord_label(chord))
-                    .key("pick-chord")
-                    .font(type_::LABEL)
-                    .color(theme.text_secondary),
-            );
+            .child(Keybind::new(&caps).keep_case().build(&kit).key("pick-chord"));
     }
+
+    let separator = el()
+        .key("pick-separator")
+        .h(1.0)
+        .w_full()
+        .fill(theme.separator);
 
     let mut picker_body = col()
         .gap(12.0)
@@ -893,6 +898,7 @@ pub fn view(panel: &Panel, cx: &mut Cx<Panel>) -> El {
         .child(hex_row)
         .child(rgb_row)
         .child(hsl_row)
+        .child(separator)
         .child(pick);
     if let Some(notice) = &panel.notice {
         picker_body = picker_body.child(
@@ -980,10 +986,9 @@ mod tests {
     }
 
     #[test]
-    fn the_pick_button_shows_the_chosen_shortcut() {
+    fn the_pick_button_shows_the_chosen_shortcut_as_keycaps() {
         let label = |chord: &str| {
-            let caps = chord.parse::<rune::Shortcut>().unwrap().keycaps();
-            if cfg!(target_os = "macos") { caps.join("") } else { caps.join("+") }
+            chord.parse::<rune::Shortcut>().unwrap().keycaps().join(" ")
         };
         let chord = |runtime: &Runtime<Panel>| {
             runtime
@@ -992,11 +997,12 @@ mod tests {
                 .find(|element| {
                     !element.exiting && element.key.as_deref() == Some("pick-chord")
                 })
-                .and_then(|element| element.text)
+                .and_then(|element| element.label)
         };
         let mut runtime = Runtime::new(state(), view, PANEL_SIZE, Env::new(true, 2.0));
         runtime.frame(0.0);
         assert_eq!(chord(&runtime), Some(label("ctrl+alt+c")), "the default chord is shown");
+        assert!(runtime.presented("pick-chord").is_some(), "the keycaps are drawn");
 
         runtime.update(|panel, _| {
             panel.settings.shortcut = Some("ctrl+alt+k".parse().unwrap());
@@ -1010,11 +1016,21 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_height_matches_its_content_without_the_hint() {
+    fn a_separator_sits_above_the_pick_button() {
+        let mut runtime = Runtime::new(state(), view, (1000.0, 700.0), Env::new(true, 2.0));
+        runtime.frame(0.0);
+        let [_, sep_y, _, sep_h] = rect(&runtime, "pick-separator");
+        let [_, pick_y, _, _] = rect(&runtime, "pick-screen");
+        assert!(sep_h > 0.0, "the separator has a hairline height");
+        assert!(sep_y + sep_h <= pick_y, "the separator sits above the pick button");
+    }
+
+    #[test]
+    fn the_panel_height_matches_its_content() {
         let mut runtime = Runtime::new(state(), view, (1000.0, 700.0), Env::new(true, 2.0));
         runtime.frame(0.0);
         let [_, _, _, height] = rect(&runtime, "panel");
-        assert_eq!(height, 418.0, "the panel ends just after the pick button");
+        assert_eq!(height, 431.0, "the panel ends just after the pick button");
     }
 
     #[test]
@@ -1348,7 +1364,7 @@ mod tests {
         let mut runtime = Runtime::new(panel, view, (1000.0, 700.0), Env::new(true, 1.0));
         runtime.frame(0.0);
 
-        // The card sits at (340, 64, 320, 418); its padding is a non-control part of the card.
+        // The card sits at (340, 64, 320, 431); its padding is a non-control part of the card.
         runtime.pointer_down(345.0, 69.0);
         runtime.pointer_up(345.0, 69.0);
         runtime.frame(0.0);
