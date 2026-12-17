@@ -65,6 +65,24 @@ starts the eyedropper. While either recorder listens on the Shortcuts page, both
 are released so the chord reaches the recorder. `--toggle` shares the pick path; `--open` opens
 the panel directly (as the tray icon does).
 
+## Updates
+
+`src/update.rs` owns release checking and installation. The settings window's sidebar/footer (and
+the narrow card footer) shows the version and a refresh button; opening settings checks GitHub
+read-only, and an update is installed only after the user clicks **Update** and then **Update now**
+in the modal (version, date, Markdown release notes in a nested card). After a successful install
+`Tx::relaunch` restarts the app.
+
+Safety rules: no shell (`curl` and `tar` run with fixed argv via `Command`); `tag_name` must be
+plain `MAJOR.MINOR.PATCH`; asset names are built from the validated version plus a hardcoded
+target triple; curl is HTTPS-only with timeouts and a size limit; `SHA256SUMS` is parsed and
+SHA-256 verified in Rust (exact filename line, fail closed); archive entries are allowlisted
+(`<stem>/`, `<stem>/pick-me`, `<stem>/LICENSE`) with links/devices rejected and the extracted
+binary checked as a regular file inside a private temp dir; the desktop entry is refreshed before
+staging and renaming the binary, all without root. A read-only install directory fails with the old
+binary intact. Release signing is a planned follow-up. `rune-kit`'s `markdown` feature is enabled
+for the modal notes.
+
 ## Releases
 
 Distribution is Linux-only, through GitHub releases. The tag push is the release event: bump

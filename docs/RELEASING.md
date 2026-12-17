@@ -81,12 +81,16 @@ request body before the release is cut.
 
 ## 6. Verify the install
 
-Re-running the installer *is* the Linux update path, so this also proves upgrades work:
+Re-running the installer still proves upgrades work:
 
 ```sh
 curl -fsSL https://github.com/mseptirymen/pick-me/releases/latest/download/install.sh | sh
 pick-me --version   # expect the version you just tagged; the installer also writes the desktop entry
 ```
+
+Also check the in-app path once from an older installed copy: open Settings, confirm the footer
+offers the new version, click **Update to x.y.z**, review the modal, choose **Update now**, and
+confirm the app restarts on `pick-me --version`.
 
 ## What is automatic
 
